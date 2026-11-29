@@ -1,0 +1,29 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p build/tests
+xcrun clang -fno-objc-arc -fblocks -framework Foundation -I App/src \
+    App/src/MZSubtitleFile.m Tests/SubtitleTests.m -o build/tests/subtitles
+if command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null; then
+    work=$(mktemp -d "$PWD/build/tests/media.XXXXXX")
+    printf '1\n00:00:00,000 --> 00:00:01,000\nHello\n' > "$work/subtitles.srt"
+    ffmpeg -v error -f lavfi -i color=c=black:s=64x64:d=2 -i "$work/subtitles.srt" \
+        -map 0:v -map 1:s -c:v libx264 -c:s mov_text -metadata:s:s:0 language=eng \
+        -movflags +faststart "$work/source.mp4"
+    build/tests/subtitles "$work/source.mp4"
+    # Demuxed packet hashes prove media payload and timing are preserved.
+    for input in "$work/source.mp4" "$work/source.mp4.forced.mp4"; do
+        ffprobe -v error -show_packets -show_data_hash sha256 -of json "$input" > "$input.packets.json"
+    done
+    cmp "$work/source.mp4.packets.json" "$work/source.mp4.forced.mp4.packets.json"
+    echo 'Real MP4 packet hashes and timestamps are unchanged.'
+else
+    build/tests/subtitles
+fi
+if [[ -d build/Release/MetaZKit.framework ]]; then
+    xcrun swiftc -swift-version 5 -parse-as-library -module-cache-path build/tests/ModuleCache -F build/Release -framework MetaZKit \
+        -Xlinker -rpath -Xlinker "$PWD/build/Release" \
+        Plugins/TheTVDB3/src/{JSON,Token,Search,Plugin}.swift Tests/TVDBTests.swift \
+        -o build/tests/tvdb
+    DYLD_FRAMEWORK_PATH="$PWD/build/Release" build/tests/tvdb
+fi

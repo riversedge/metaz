@@ -1,80 +1,54 @@
-//
-//  JSON.swift
-//  TheTVDB_NG
-//
-//  Created by Brian Olsen on 21/02/2020.
-//
-
 import Foundation
 
-
-class DataJSON<T> : Codable where T: Codable {
+struct DataJSON<T: Decodable>: Decodable {
+    let status: String
     let data: T
+    let links: LinksJSON?
 }
-
-class LinksJSON : Codable {
-    let first : Int64
-    let last : Int64
-    let next : Int64?
-    let prev : Int64?
+struct LinksJSON: Decodable { let next: String? }
+struct LoginJSON: Decodable { let token: String }
+struct SearchResultJSON: Decodable { let tvdb_id: String }
+struct NameJSON: Decodable { let name: String? }
+struct RemoteIDJSON: Decodable { let id: String?; let sourceName: String? }
+struct CharacterJSON: Decodable {
+    let peopleType: String?
+    let personName: String?
 }
-
-class PagedDataJSON<T> : Codable where T: Codable {
-    let data: T
-    let links: LinksJSON
+struct ArtworkJSON: Decodable {
+    let image: String?
+    let type: Int?
+    let seasonId: Int64?
+    let score: Double?
 }
-
-class SearchResultJSON : Codable {
+struct SeasonJSON: Decodable {
     let id: Int64
+    let number: Int?
+    let type: SeasonTypeJSON?
 }
-
-class SeriesJSON : Codable {
+struct SeasonTypeJSON: Decodable { let type: String? }
+struct SeriesJSON: Decodable {
     let id: Int64
-    let seriesName : String?
-    let imdbId : String
-    let season : String
-    let network : String
-    let genre : [String]
-    let rating : String?
-    let overview : String?
-    let slug : String
+    let name: String?
+    let slug: String?
+    let overview: String?
+    let image: String?
+    let originalNetwork: NameJSON?
+    let genres: [NameJSON]?
+    let characters: [CharacterJSON]?
+    let remoteIds: [RemoteIDJSON]?
+    let contentRatings: [NameJSON]?
+    let artworks: [ArtworkJSON]?
+    let seasons: [SeasonJSON]?
 }
-
-class EpisodeJSON : Codable {
+struct EpisodesJSON: Decodable { let episodes: [EpisodeJSON] }
+struct EpisodeJSON: Decodable {
     let id: Int64
-    let airedSeason : Int
-    let airedEpisodeNumber : Int
-    let dvdSeason : Int?
-    let dvdEpisodeNumber : Int?
-    let episodeName : String?
-    let firstAired : String
-    let directors : [String]
-    let writers : [String]
-    let overview : String?
-    let imdbId : String
-    let contentRating : String?
-    let productionCode : String
-}
-
-class ActorJSON : Codable {
-    let id : Int64
-    let name : String
-    let role : String
-    let image : String
-    let sortOrder : Int
-}
-
-class RatingsInfoJSON : Codable {
-    let average: Int
-    let count: Int
-}
-
-class ImageJSON : Codable {
-    let subKey : String
-    let fileName : String
-    let ratingsInfo : RatingsInfoJSON
-}
-
-enum TheTVDBError: Error {
-    case MissingToken
+    let name: String?
+    let overview: String?
+    let aired: String?
+    let seasonNumber: Int?
+    let number: Int?
+    let productionCode: String?
+    let remoteIds: [RemoteIDJSON]?
+    let characters: [CharacterJSON]?
 }

@@ -44,17 +44,40 @@ import MetaZKit
         MZTag.register(MZIntegerTag(identifier: Plugin.TVDBSeriesIdTagIdent))
         //MZTag.register(MZIntegerTag(identifier: Plugin.TVDBSeasonIdTagIdent))
         MZTag.register(MZIntegerTag(identifier: Plugin.TVDBEpisodeIdTagIdent))
+        let item = NSMenuItem(title: "TheTVDB Settings…", action: #selector(configureCredentials(_:)), keyEquivalent: "")
+        item.target = self
+        NSApp.mainMenu?.items.first?.submenu?.addItem(item)
+        // Discard the obsolete v3 token; v4 tokens are kept only in memory.
+        UserDefaults.standard.removeObject(forKey: "TheTVDB3")
         super.didLoad()
 
     }
     
+    @objc func configureCredentials(_ sender: Any?) {
+        let alert = NSAlert()
+        alert.messageText = "TheTVDB v4 Settings"
+        alert.informativeText = "Enter your v4 API key and subscriber PIN (if your key requires one). Credentials are stored in macOS Keychain."
+        alert.addButton(withTitle: "Save"); alert.addButton(withTitle: "Cancel")
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: 360, height: 100))
+        let key = NSSecureTextField(frame: NSRect(x: 0, y: 60, width: 360, height: 24))
+        key.placeholderString = "TheTVDB v4 API key"; key.stringValue = Token.credential("apikey") ?? ""
+        let pin = NSSecureTextField(frame: NSRect(x: 0, y: 20, width: 360, height: 24))
+        pin.placeholderString = "Subscriber PIN (optional)"; pin.stringValue = Token.credential("pin") ?? ""
+        view.addSubview(key); view.addSubview(pin); alert.accessoryView = view
+        if alert.runModal() == .alertFirstButtonReturn {
+            do { try Token.save(key.stringValue.trimmingCharacters(in: .whitespacesAndNewlines), account: "apikey")
+                 try Token.save(pin.stringValue.trimmingCharacters(in: .whitespacesAndNewlines), account: "pin") }
+            catch { NSAlert(error: error).runModal() }
+        }
+    }
+
     override public func isBuiltIn() -> Bool {
         return true
     }
     
     override public func supportedSearchTags() -> [MZTag] {
         return [
-            MZTag.lookup(withIdentifier: MZVideoTypeTagIdent)!,
+            MZTag.lookup(withIdentifier: MZTitleTagIdent)!,
             MZTag.lookup(withIdentifier: MZVideoTypeTagIdent)!,
             MZTag.lookup(withIdentifier: MZTVShowTagIdent)!,
             MZTag.lookup(withIdentifier: MZTVSeasonTagIdent)!,
@@ -124,8 +147,8 @@ import MetaZKit
             return false
         }
         guard let show = data[MZTVShowTagIdent] as? String else { return false }
-        guard let season = data[MZTVSeasonTagIdent] as? Int? else { return false }
-        guard let episode = data[MZTVEpisodeTagIdent] as? Int? else { return false }
+        let season = data[MZTVSeasonTagIdent] as? Int
+        let episode = data[MZTVEpisodeTagIdent] as? Int
         
         let actual = DefaultSearchDelegate(owner: self, delegate: delegate)
         let search = Search(show: show, delegate: actual, season: season, episode: episode)

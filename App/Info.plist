@@ -193,13 +193,9 @@
 	<key>OSAScriptingDefinition</key>
 	<string>MetaZ.sdef</string>
 	<key>SUEnableAutomaticChecks</key>
-	<string>YES</string>
+	<false/>
 	<key>SUEnableSystemProfiling</key>
-	<string>YES</string>
-	<key>SUFeedURL</key>
-	<string>https://metaz.maven-group.org/appcast.xml</string>
-	<key>SUPublicDSAKeyFile</key>
-	<string>sparkle_public.pem</string>
+	<false/>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>Please give access to sync metadata with iTunes and TV app</string>
 	<key>UTExportedTypeDeclarations</key>

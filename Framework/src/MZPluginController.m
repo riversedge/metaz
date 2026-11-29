@@ -456,6 +456,15 @@ static MZPluginController *gInstance = NULL;
         return NO;
     }
             
+    // Retired providers must not shadow their replacements from Application Support.
+    NSArray *retired = @[@"io.metaz.plugin.Amazon", @"io.metaz.plugin.TagChimp",
+        @"io.metaz.plugin.TheTVDB", @"io.metaz.plugin.TheMovieDb"];
+    if([retired containsObject:identifier]) {
+        if(error) *error = [NSError errorWithDomain:@"MZPluginController" code:errMZPluginFailedToLoadSource
+            userInfo:@{NSLocalizedDescriptionKey: [NSString stringWithFormat:@"%@ is retired. Use TheTVDB 4 or TheMovieDbNG instead.", identifier]}];
+        return NO;
+    }
+
     // the plugins are in the order they should be loaded
     // so if the same identifier is allready loaded we can skib to
     // next

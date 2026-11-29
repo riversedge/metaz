@@ -1,278 +1,141 @@
-//
-//  TheTVDB_NGSearch.swift
-//  TheTVDB_NG
-//
-//  Created by Brian Olsen on 17/02/2020.
-//
-
 import Foundation
 import MetaZKit
 
-
 @objc public class Search: MetaZKit.Search {
-    public static let basePath = "https://api.thetvdb.com";
-    public static let baseURL = URL(string: "https://api.thetvdb.com")!
-    public static let imageBasePath = "https://artworks.thetvdb.com/banners/"
-    
-    let tvShow : String
-    let season : Int?
-    let episode : Int?
+    public static let basePath = "https://api4.thetvdb.com/v4"
+    let tvShow: String
+    let season: Int?
+    let episode: Int?
 
-
-    class TokenData : Codable {
-        public let exp: TimeInterval
-    }
-    
-
-    private var token : Token? {
-        get {
-            return Token.shared.token
-        }
-    }
-    
-    // MARK: -
-    
-    public init(show: String,
-                delegate: SearchProviderDelegate,
-                season: Int? = nil,
-                episode: Int? = nil)
-    {
-        self.tvShow = show
-        self.season = season
-        self.episode = episode
+    public init(show: String, delegate: SearchProviderDelegate, season: Int? = nil, episode: Int? = nil) {
+        tvShow = show; self.season = season; self.episode = episode
         super.init(delegate: delegate)
     }
-    
-    // MARK: -
-    
+
+    static func url(_ path: String, query: [URLQueryItem] = []) -> URL {
+        var parts = URLComponents(string: basePath + path)!
+        if !query.isEmpty { parts.queryItems = query }
+        return parts.url!
+    }
+
     override public func request<T>(_ url: URL, type: T.Type) throws -> T? where T: Decodable {
-        if self.isCanceled {
-            throw SearchError.Canceled
-        }
-        guard let token = self.token else { throw TheTVDBError.MissingToken }
-        let headers = ["Accept": "application/vnd.thetvdb.v3",
-                       "Accept-Language": "en",
-                       "Authorization": "Bearer \(token.value)"]
-        guard let data = try URLSession.dataSync(url: url,
-                                                 headers: headers)
-            else { return nil }
-        guard let data_s = String(bytes: data, encoding: .utf8)
-            else { throw SearchError.UTF8Decoding(url) }
-        guard let response = try? JSONDecoder().decode(type, from: data)
-            else { throw SearchError.JSONDecoding(url, data_s) }
-        return response
-    }
-
-    // MARK: -
-
-    func fetch(series: String) throws -> [Int64] {
-        guard let name = series.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)
-            else { throw SearchError.PercentEncoding(series) }
-        let url_s = "\(Search.basePath)/search/series?name=\(name)"
-        guard let url = URL(string: url_s) else { throw SearchError.URL(url_s) }
-        guard let response = try request(url, type: DataJSON<[SearchResultJSON]>.self)
-            else { throw SearchError.URLSession(url) }
-        return response.data.map { $0.id }
-    }
-    
-    func fetch(seriesInfo id: Int64) throws -> SeriesJSON {
-        let url_s = "\(Search.basePath)/series/\(id)"
-        guard let url = URL(string: url_s) else { throw SearchError.URL(url_s) }
-        guard let response = try request(url, type: DataJSON<SeriesJSON>.self)
-            else { throw SearchError.URLSession(url) }
-        return response.data
-    }
-
-    func fetch(actors id: Int64) throws -> [ActorJSON] {
-        let url_s = "\(Search.basePath)/series/\(id)/actors"
-        guard let url = URL(string: url_s) else { throw SearchError.URL(url_s) }
-        guard let response = try request(url, type: DataJSON<[ActorJSON]>.self)
-            else { return [] }
-        return response.data
-    }
-    
-    func fetch(episodes id: Int64, page: Int64 = 1) throws -> PagedDataJSON<[EpisodeJSON]>? {
-        var url_s : String;
-        if let season = self.season {
-            url_s = "\(Search.basePath)/series/\(id)/episodes/query?page=\(page)&airedSeason=\(season)"
-            if let episode = self.episode {
-                url_s += "&airedEpisode=\(episode)"
-            }
-        } else {
-            url_s = "\(Search.basePath)/series/\(id)/episodes?page=\(page)"
-        }
-        guard let url = URL(string: url_s) else { throw SearchError.URL(url_s) }
-        return try request(url, type: PagedDataJSON<[EpisodeJSON]>.self)
-    }
-
-    func fetch(posters id: Int64) throws -> [RemoteData] {
-        let url_s = "\(Search.basePath)/series/\(id)/images/query?keyType=poster"
-        guard let url = URL(string: url_s) else { throw SearchError.URL(url_s) }
-        guard let response = try request(url, type: DataJSON<[ImageJSON]>.self)
-            else { return [] }
-        
-        return try response.data.map {(image) throws in
-            let url_s = "\(Search.imageBasePath)\(image.fileName)"
-            guard let url = URL(string: url_s) else { throw SearchError.URL(url_s) }
-            let data = RemoteData(url: url)
-            data.userInfo = String(format: "B-%d", image.ratingsInfo.average);
-            data.loadData()
-            return data
-        }
-    }
-
-    func fetch(seasonBanners id: Int64) throws -> [Int: [RemoteData]] {
-        var url_s = "\(Search.basePath)/series/\(id)/images/query?keyType=season"
-        if let season = self.season {
-            url_s += "&subKey=\(season)"
-        }
-        guard let url = URL(string: url_s) else { throw SearchError.URL(url_s) }
-        guard let response = try request(url, type: DataJSON<[ImageJSON]>.self)
-            else { return [:] }
-
-        let values : [(String, RemoteData)] = try response.data.map {(image) throws in
-            let url_s = "\(Search.imageBasePath)\(image.fileName)"
-            guard let url = URL(string: url_s) else { throw SearchError.URL(url_s) }
-            let data = RemoteData(url: url)
-            data.userInfo = String(format: "A-%@-%d", image.subKey, image.ratingsInfo.average)
-            data.loadData()
-            return (image.subKey, data)
-        }
-        if let season = self.season {
-            return [season: values.map {
-                let (_, image) = $0
-                return image
-            }]
-        } else {
-            var result = [Int: [RemoteData]]()
-            for (key_s, image) in values {
-                if let key = Int(key_s) {
-                    let values = result[key]
-                    if var arr = values {
-                        arr.append(image)
-                        result[key] = arr
-                    } else {
-                        result[key] = [image]
-                    }
-                }
-            }
-            return result
-        }
-    }
-
-    // MARK: -
-
-    func merge(episodes: [EpisodeJSON],
-               with values: [String: Any],
-               posters: [RemoteData],
-               seasonBanners: [Int: [RemoteData]]) -> [[String: Any]]
-    {
-        return episodes.compactMap {(episode) in
-            var result = values
-            guard let episodeName = episode.episodeName
-                else { return nil }
-            if episodeName.normalize().isEmpty {
-                return nil
-            }
-            result[Plugin.TVDBEpisodeIdTagIdent] = episode.id
-            result[MZTVSeasonTagIdent] = episode.airedSeason
-            result[MZTVEpisodeTagIdent] = episode.airedEpisodeNumber
-            result[MZDVDSeasonTagIdent] = episode.dvdSeason
-            result[MZDVDEpisodeTagIdent] = episode.dvdEpisodeNumber
-            result[MZTitleTagIdent] = episodeName
-            result.setNormalized(value: episode.imdbId, forKey: MZIMDBTagIdent)
-            result.setNormalized(value: episode.overview, forKey: MZShortDescriptionTagIdent)
-            result.setNormalized(value: episode.overview, forKey: MZLongDescriptionTagIdent)
-            result.setNormalized(value: episode.directors.join(), forKey: MZDirectorTagIdent)
-            result.setNormalized(value: episode.writers.join(), forKey: MZScreenwriterTagIdent)
-            result.setNormalized(value: episode.productionCode, forKey: MZTVEpisodeIDTagIdent)
-
-            if episode.firstAired != "" {
-                var firstAired : Date?
-                let f = DateFormatter()
-                f.dateFormat = "yyyy-MM-dd"
-                firstAired = f.date(from: episode.firstAired)
-                if let date = firstAired {
-                    result[MZDateTagIdent] = date
-                } else {
-                    NSLog("Unable to parse release date '%@'", episode.firstAired);
-                }
-            }
-            var images : [RemoteData] = []
-            if let banners = seasonBanners[episode.airedSeason] {
-                images = banners
-            }
-            images.append(contentsOf: posters)
-            if !images.isEmpty {
-                result[MZPictureTagIdent] = images
-            }
-
-            return result
-        }
-    }
-    
-    // MARK: -
-    
-    override public func do_search() throws {
-        let series = try fetch(series: tvShow)
-        
-        for id in series {
+        guard !isCanceled else { throw SearchError.Canceled }
+        // Pagination URLs must never send a bearer token to a different origin.
+        guard url.scheme == "https", url.host == "api4.thetvdb.com", url.port == nil,
+              url.path.hasPrefix("/v4/") else { throw SearchError.URL(url.absoluteString) }
+        for attempt in 0...1 {
             do {
-                var values = [String: Any]()
-                
-                let info = try fetch(seriesInfo: id)
-                values[MZVideoTypeTagIdent] =  NSNumber(value: MZTVShowVideoType.rawValue)
-                values[Plugin.TVDBSeriesIdTagIdent] = info.id
-                values[Plugin.TVDBSeriesSlugTagIdent] = info.slug
-                guard let seriesName = info.seriesName else { continue }
-                if seriesName.normalize().isEmpty {
-                    continue
-                }
-                values[MZTVShowTagIdent] = seriesName
-                values[MZArtistTagIdent] = seriesName
-                values.setNormalized(value: info.imdbId, forKey: MZIMDBTagIdent)
-                values.setNormalized(value: info.network, forKey: MZTVNetworkTagIdent)
-                values.setNormalized(value: info.overview, forKey: MZShortDescriptionTagIdent)
-                values.setNormalized(value: info.overview, forKey: MZLongDescriptionTagIdent)
-                values.setNormalized(value: info.genre.join(), forKey: MZGenreTagIdent)
-
-                let ratingTag = MZTag.lookup(withIdentifier: MZRatingTagIdent)!
-                let ratingNr : NSNumber? = ratingTag.object(from: info.rating) as? NSNumber? ?? nil
-                if let rating = ratingNr {
-                    if rating.intValue != MZNoRating.rawValue {
-                        values[MZRatingTagIdent] = ratingNr
-                    }
-                }
-
-                let actors = try fetch(actors: id)
-                let actor_names = actors.map { $0.name }.join()
-                values.setNormalized(value: actor_names, forKey: MZActorsTagIdent)
-                
-                guard let episodes = try fetch(episodes: id) else { continue }
-                let posters = try fetch(posters: id)
-                let seasonBanners = try fetch(seasonBanners: id)
-
-                let result = merge(episodes: episodes.data,
-                                   with: values,
-                                   posters: posters,
-                                   seasonBanners: seasonBanners)
-                self.delegate.reportSearch(results: result)
-                if episodes.links.last > 1 {
-                    for page in 2...episodes.links.last {
-                        guard let episodes = try fetch(episodes: id, page: page)
-                             else { continue }
-                        let result = merge(episodes: episodes.data,
-                                           with: values,
-                                           posters: posters,
-                                           seasonBanners: seasonBanners)
-                        self.delegate.reportSearch(results: result)
-                    }
-                }
-            } catch SearchError.Canceled {
-                throw SearchError.Canceled
-            } catch {
-                self.delegate.reportSearch(error: error)
+                let headers = ["Accept": "application/json", "Authorization": "Bearer \(try Token.shared.token())"]
+                guard let data = try URLSession.dataSync(url: url, headers: headers) else { return nil }
+                guard !isCanceled else { throw SearchError.Canceled }
+                return try JSONDecoder().decode(type, from: data)
+            } catch let error as HTTPError where error.statusCode == 401 && attempt == 0 {
+                Token.shared.invalidate()
             }
+        }
+        throw TheTVDBError.invalidResponse
+    }
+
+    private func image(_ path: String?) -> RemoteData? {
+        guard let path = path, let url = URL(string: path), url.scheme == "https" else { return nil }
+        let data = RemoteData(imageUrl: url); data.loadData(); return data
+    }
+    private func imdb(_ ids: [RemoteIDJSON]?) -> String? {
+        return ids?.first { $0.sourceName?.lowercased() == "imdb" }?.id
+    }
+    private func people(_ characters: [CharacterJSON]?, type: String) -> String {
+        return (characters ?? []).filter { $0.peopleType?.lowercased() == type }
+            .compactMap { $0.personName }.joined(separator: ", ")
+    }
+
+    private func dvdNumbers(_ id: Int64) throws -> [Int64: (Int, Int)] {
+        var numbers = [Int64: (Int, Int)]()
+        var next: URL? = Search.url("/series/\(id)/episodes/dvd", query: [URLQueryItem(name: "page", value: "0")])
+        var visited = Set<URL>()
+        while let page = next {
+            guard visited.insert(page).inserted else { throw SearchError.URL(page.absoluteString) }
+            guard let response = try request(page, type: DataJSON<EpisodesJSON>.self) else { break }
+            for item in response.data.episodes {
+                if let season = item.seasonNumber, let episode = item.number { numbers[item.id] = (season, episode) }
+            }
+            next = response.links?.next.flatMap { $0.isEmpty ? nil : URL(string: $0, relativeTo: page)?.absoluteURL }
+        }
+        return numbers
+    }
+
+    override public func do_search() throws {
+        let url = Search.url("/search", query: [URLQueryItem(name: "query", value: tvShow),
+            URLQueryItem(name: "type", value: "series"), URLQueryItem(name: "limit", value: "20")])
+        guard let matches = try request(url, type: DataJSON<[SearchResultJSON]>.self) else { return }
+        for match in matches.data {
+            guard !isCanceled else { throw SearchError.Canceled }
+            guard let id = Int64(match.tvdb_id) else { continue }
+            do {
+                guard let info = try request(Search.url("/series/\(id)/extended"), type: DataJSON<SeriesJSON>.self)?.data,
+                      let name = info.name, !name.normalize().isEmpty else { continue }
+                var values: [String: Any] = [MZVideoTypeTagIdent: NSNumber(value: MZTVShowVideoType.rawValue),
+                    Plugin.TVDBSeriesIdTagIdent: id, MZTVShowTagIdent: name, MZArtistTagIdent: name]
+                values.setNormalized(value: info.slug, forKey: Plugin.TVDBSeriesSlugTagIdent)
+                values.setNormalized(value: imdb(info.remoteIds), forKey: MZIMDBTagIdent)
+                values.setNormalized(value: info.originalNetwork?.name, forKey: MZTVNetworkTagIdent)
+                values.setNormalized(value: info.genres?.compactMap { $0.name }.joined(separator: ", "), forKey: MZGenreTagIdent)
+                values.setNormalized(value: people(info.characters, type: "actor"), forKey: MZActorsTagIdent)
+                if let rating = info.contentRatings?.compactMap({ $0.name }).first,
+                   let number = MZTag.lookup(withIdentifier: MZRatingTagIdent)?.object(from: rating) as? NSNumber,
+                   number.intValue != MZNoRating.rawValue { values[MZRatingTagIdent] = number }
+                let posters = (info.artworks ?? []).filter { $0.type == 2 }
+                    .sorted { ($0.score ?? 0) > ($1.score ?? 0) }.compactMap { image($0.image) }
+                let fallback = posters.isEmpty ? [image(info.image)].compactMap { $0 } : posters
+                var dvd = [Int64: (Int, Int)]()
+                do { dvd = try dvdNumbers(id) }
+                catch SearchError.Canceled { throw SearchError.Canceled }
+                catch { delegate.reportSearch(error: error) } // A missing alternate order does not discard aired metadata.
+                var query = [URLQueryItem(name: "page", value: "0")]
+                if let season = season { query.append(URLQueryItem(name: "season", value: String(season))) }
+                if let episode = episode { query.append(URLQueryItem(name: "episodeNumber", value: String(episode))) }
+                var next: URL? = Search.url("/series/\(id)/episodes/official/eng", query: query)
+                var visited = Set<URL>()
+                while let page = next {
+                    guard visited.insert(page).inserted else { throw SearchError.URL(page.absoluteString) }
+                    guard let response = try request(page, type: DataJSON<EpisodesJSON>.self) else { break }
+                    var results = [[String: Any]]()
+                    for summary in response.data.episodes {
+                        if let season = season, summary.seasonNumber != season { continue }
+                        if let episode = episode, summary.number != episode { continue }
+                        guard let detail = try request(Search.url("/episodes/\(summary.id)/extended"),
+                                type: DataJSON<EpisodeJSON>.self)?.data,
+                              let title = summary.name ?? detail.name, !title.normalize().isEmpty else { continue }
+                        var result = values
+                        result[Plugin.TVDBEpisodeIdTagIdent] = detail.id
+                        result[MZTitleTagIdent] = title
+                        result[MZTVSeasonTagIdent] = summary.seasonNumber
+                        result[MZTVEpisodeTagIdent] = summary.number
+                        if let (season, episode) = dvd[detail.id] {
+                            result[MZDVDSeasonTagIdent] = season
+                            result[MZDVDEpisodeTagIdent] = episode
+                        }
+                        result.setNormalized(value: imdb(detail.remoteIds), forKey: MZIMDBTagIdent)
+                        let overview = summary.overview ?? detail.overview ?? info.overview
+                        result.setNormalized(value: overview, forKey: MZShortDescriptionTagIdent)
+                        result.setNormalized(value: overview, forKey: MZLongDescriptionTagIdent)
+                        result.setNormalized(value: detail.productionCode, forKey: MZTVEpisodeIDTagIdent)
+                        result.setNormalized(value: people(detail.characters, type: "director"), forKey: MZDirectorTagIdent)
+                        result.setNormalized(value: people(detail.characters, type: "writer"), forKey: MZScreenwriterTagIdent)
+                        let date = DateFormatter(); date.locale = Locale(identifier: "en_US_POSIX")
+                        date.timeZone = TimeZone(secondsFromGMT: 0); date.dateFormat = "yyyy-MM-dd"
+                        if let aired = detail.aired ?? summary.aired { result[MZDateTagIdent] = date.date(from: aired) }
+                        let seasonID = info.seasons?.first { $0.number == summary.seasonNumber && $0.type?.type == "official" }?.id
+                        var pictures = (info.artworks ?? []).filter { $0.type == 7 && $0.seasonId == seasonID && seasonID != nil }
+                            .compactMap { image($0.image) }
+                        pictures.append(contentsOf: fallback)
+                        if !pictures.isEmpty { result[MZPictureTagIdent] = pictures }
+                        results.append(result)
+                    }
+                    delegate.reportSearch(results: results)
+                    next = response.links?.next.flatMap { $0.isEmpty ? nil : URL(string: $0, relativeTo: page)?.absoluteURL }
+                }
+            } catch SearchError.Canceled { throw SearchError.Canceled }
+              catch { delegate.reportSearch(error: error) }
         }
     }
 }

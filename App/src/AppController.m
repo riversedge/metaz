@@ -7,6 +7,7 @@
 //
 
 #import "AppController.h"
+#import "MZSubtitleEditor.h"
 #import "UndoTableView.h"
 #import "PosterView.h"
 #import "MZWriteQueue.h"
@@ -135,7 +136,8 @@ NSDictionary* findBinding(NSWindow* window) {
                                                options:NSKeyValueChangeOldKey
                                                context:nil];
     [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"SUFeedURL"];
-    updater.sendsSystemProfile = YES;
+    updater.sendsSystemProfile = NO;
+    subtitleEditor = [[MZSubtitleEditor alloc] initWithTabView:tabView filesController:filesController];
 }
 
 -(void)dealloc {
@@ -159,6 +161,7 @@ NSDictionary* findBinding(NSWindow* window) {
     [prefController release];
     [presetsController release];
     [chapterEditor release];
+    [subtitleEditor release];
     [fileNameEditor release];
     [fileNameStorage release];
     [picturesController release];

@@ -1,94 +1,77 @@
-//
-//  Token.swift
-//  TheTVDB_NG
-//
-//  Created by Brian Olsen on 21/02/2020.
-//
-
 import Foundation
+import Security
 import MetaZKit
 
+enum TheTVDBError: LocalizedError {
+    case missingCredentials, invalidResponse, keychain(OSStatus)
+    var errorDescription: String? {
+        switch self {
+        case .missingCredentials: return "Configure a TheTVDB v4 API key and optional subscriber PIN in MetaZ → TheTVDB Settings…."
+        case .invalidResponse: return "TheTVDB returned an invalid authentication response. Check your v4 API key and subscriber PIN."
+        case .keychain(let status): return "Unable to access TheTVDB credentials in Keychain (\(status))."
+        }
+    }
+}
+
 class Token {
-    public static let API_KEY = "EC3E583524604886"
-    
-    let value: String
-    let exp : Date
-    
-    class TokenData : Codable {
-        public let exp: TimeInterval
+    static let shared = Token()
+    private let queue = DispatchQueue(label: "io.metaz.TheTVDB4Token")
+    private var current: String?
+    private var expires = Date.distantPast
+    private static let service = "io.metaz.TheTVDB4"
+
+    static func credential(_ account: String) -> String? {
+        var result: CFTypeRef?
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service, kSecAttrAccount as String: account,
+            kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+              let data = result as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
     }
-    
-    public class TokenProvider {
-        private let tokenQueue : DispatchQueue
-        private var currentToken : Token?
-        
-        init() {
-            tokenQueue = DispatchQueue(label: "io.metaz.TheTVDB3TokenQueue")
-            if let token = UserDefaults.standard.string(forKey: "TheTVDB3") {
-                currentToken = Token(token)
-            }
-        }
-        
-        public var token: Token? {
-            get {
-                return tokenQueue.sync {
-                    if let result = currentToken, result.valid() {
-                        return result
-                    } else if let result = login() {
-                        UserDefaults.standard.set(result.value, forKey: "TheTVDB3")
-                        currentToken = result
-                        return result
-                    } else {
-                        return nil
-                    }
-                }
-            }
-        }
-        
-        private func login() -> Token? {
-            struct LoginResponse : Codable {
-                let token: String
-            }
-            struct Login : Codable {
-                let apiKey: String
-            }
-            guard let key = try? JSONEncoder().encode(Login(apiKey: Token.API_KEY))
-                else { return nil }
-            guard let url = URL(string: "\(Search.basePath)/login") else { return nil }
-            let headers = ["Content-Type": "application/json",
-                           "Accept": "application/vnd.thetvdb.v3"]
-            guard let data_o = try? URLSession.dataSync(url: url,
-                                                        method: "POST",
-                                                        body: key,
-                                                        headers: headers)
-                else { return nil }
-            guard let data = data_o else { return nil }
-            guard let token = try? JSONDecoder().decode(LoginResponse.self, from: data)
-                else { return nil }
-            return Token(token.token)
-        }
-        
-    }
-    
-    public static let shared = TokenProvider()
-    
-    init(_ key: String) {
-        value = key
-        if let parsed = Token.parse(token: key) {
-            exp = parsed
+
+    static func save(_ value: String, account: String) throws {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service, kSecAttrAccount as String: account]
+        let status: OSStatus
+        if value.isEmpty {
+            status = SecItemDelete(query as CFDictionary)
         } else {
-            exp = Date.distantPast
+            let update = [kSecValueData as String: Data(value.utf8)]
+            let updated = SecItemUpdate(query as CFDictionary, update as CFDictionary)
+            if updated == errSecItemNotFound {
+                var item = query.merging(update) { _, new in new }
+                item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlocked
+                status = SecItemAdd(item as CFDictionary, nil)
+            } else { status = updated }
         }
+        guard status == errSecSuccess || (value.isEmpty && status == errSecItemNotFound)
+            else { throw TheTVDBError.keychain(status) }
+        shared.invalidate()
     }
-    
-    static func parse(token: String) -> Date? {
-        guard let data = token.split(separator: ".").safeGet(index: 1) else { return nil }
-        guard let jwt = Data(base64URLEncoded: String(data)) else { return nil }
-        guard let td = try? JSONDecoder().decode(TokenData.self, from: jwt) else { return nil }
-        return Date(timeIntervalSince1970: td.exp)
-    }
-    
-    func valid() -> Bool {
-        return Date() < self.exp
+
+    func invalidate() { queue.sync { current = nil; expires = .distantPast } }
+
+    func token() throws -> String {
+        return try queue.sync {
+            if let value = current, Date() < expires { return value }
+            let env = ProcessInfo.processInfo.environment
+            guard let key = env["TVDB_API_KEY"] ?? Token.credential("apikey"), !key.isEmpty
+                else { throw TheTVDBError.missingCredentials }
+            var login = ["apikey": key]
+            if let pin = env["TVDB_PIN"] ?? Token.credential("pin"), !pin.isEmpty { login["pin"] = pin }
+            let body = try JSONEncoder().encode(login)
+            let url = URL(string: "\(Search.basePath)/login")!
+            guard let data = try URLSession.dataSync(url: url, method: "POST", body: body,
+                    headers: ["Content-Type": "application/json", "Accept": "application/json"],
+                    cachePolicy: .reloadIgnoringLocalCacheData),
+                  let response = try? JSONDecoder().decode(DataJSON<LoginJSON>.self, from: data),
+                  response.status == "success", !response.data.token.isEmpty
+                else { throw TheTVDBError.invalidResponse }
+            current = response.data.token
+            // Tokens last one month; refresh early, without persisting the bearer token.
+            expires = Date().addingTimeInterval(24 * 60 * 60)
+            return response.data.token
+        }
     }
 }
