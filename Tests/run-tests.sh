@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p build/tests
+Tests/ProviderConfigTests.sh
 xcrun clang -fno-objc-arc -fblocks -framework Foundation -I App/src \
     App/src/MZSubtitleFile.m Tests/SubtitleTests.m -o build/tests/subtitles
 if command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null; then

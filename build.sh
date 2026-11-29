@@ -5,11 +5,13 @@ usage() {
     cat <<'HELP'
 Usage: ./build.sh [--universal | --arch arm64 | --arch x86_64]
                   [--configuration Debug|Release] [--sign IDENTITY]
+                  [--provider-keys PRIVATE_PLIST]
                   [--notarize KEYCHAIN_PROFILE] [--skip-bootstrap] [--open]
 Defaults: Release, host architecture, ad-hoc signing (no Apple account needed).
 Output: build/Release/MetaZ.app (or build/Debug/MetaZ.app).
 --sign accepts a codesign identity, e.g. "Developer ID Application: Name (TEAM)".
 --notarize submits to Apple using credentials previously saved with notarytool.
+--provider-keys reads project keys from a private plist; key values are never logged.
 HELP
 }
 arch=$(uname -m)
@@ -18,16 +20,20 @@ identity=-
 profile=
 bootstrap=1
 launch=0
+provider_keys_file=${METAZ_PROVIDER_KEYS_FILE:-"$PWD/Config/ProviderKeys.local.plist"}
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --universal) arch='arm64 x86_64'; shift ;;
-        --arch|--configuration|--sign|--notarize)
+        --arch|--configuration|--sign|--notarize|--provider-keys)
             [[ $# -ge 2 && -n "$2" ]] || { usage; exit 2; }
             case "$1" in
                 --arch) arch="$2" ;;
                 --configuration) configuration="$2" ;;
                 --sign) identity="$2" ;;
                 --notarize) profile="$2" ;;
+                --provider-keys)
+                    [[ -f "$2" && -r "$2" ]] || { echo 'Cannot read the private provider configuration.' >&2; exit 2; }
+                    provider_keys_file="$2" ;;
             esac
             shift 2 ;;
         --skip-bootstrap) bootstrap=0; shift ;;
@@ -53,6 +59,8 @@ xcodebuild -project MetaZ.xcodeproj -scheme MetaZ -configuration "$configuration
     "SYMROOT=$PWD/build" "ARCHS=$arch" ONLY_ACTIVE_ARCH=NO \
     CODE_SIGNING_ALLOWED=NO build
 app="$PWD/build/$configuration/MetaZ.app"
+# Inject publisher keys after compilation, before signing; never put them in build arguments.
+METAZ_PROVIDER_KEYS_FILE="$provider_keys_file" bash Scripts/configure-providers.bash "$app"
 # Update feeds belong to the publisher of a signed build, not to the original fork.
 /usr/libexec/PlistBuddy -c 'Delete :SUFeedURL' "$app/Contents/Info.plist" 2>/dev/null || true
 /usr/libexec/PlistBuddy -c 'Delete :SUPublicEDKey' "$app/Contents/Info.plist" 2>/dev/null || true

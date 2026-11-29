@@ -1,9 +1,6 @@
 --- a/src/mp4file.cpp
 +++ b/src/mp4file.cpp
-@@ -2654,12 +2654,21 @@
-                     MP4SampleId sampleId = pChapterTrack->GetSampleIdFromTime(startTime + duration, true);
-                     pChapterTrack->ReadSample(sampleId, &sample, &sampleSize);
- 
+@@ -2656,0 +2657,8 @@
 +                    // Reject truncated chapter samples before reading the 16-bit title length.
 +                    // CVE-2024-58397 / upstream issue #53.
 +                    if (!sample || sampleSize < 2) {
@@ -12,14 +9,7 @@
 +                        return MP4ChapterTypeNone;
 +                    }
 +
-                     // get the starttime and duration
-                     pChapterTrack->GetSampleTimes(sampleId, &startTime, &duration);
- 
-                     // we know that sample+2 contains the title (sample[0] and sample[1] is the length)
-                     const char * title = (const char *)&(sample[2]);
+@@ -2662 +2670,2 @@
 -                    int titleLen = min((uint32_t)((sample[0] << 8) | sample[1]), (uint32_t)MP4V2_CHAPTER_TITLE_MAX);
 +                    int titleLen = min(min((uint32_t)((sample[0] << 8) | sample[1]),
 +                                           sampleSize - 2), (uint32_t)MP4V2_CHAPTER_TITLE_MAX);
-                     strncpy(chapters[i].title, title, titleLen);
-                     chapters[i].title[titleLen] = 0;
- 

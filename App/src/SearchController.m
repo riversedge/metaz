@@ -14,6 +14,7 @@
 @interface SearchController ()
 - (void)updateSearchMenu;
 - (void)doSearch:(BOOL)force;
+- (void)installProviderAttribution;
 @end
 
 
@@ -110,8 +111,39 @@
         [view setFrame: [placeholder bounds]];
         [view setNeedsDisplay:YES];
     }
-    else
+    else {
         [self updateSearchMenu];
+        [self installProviderAttribution];
+    }
+}
+
+- (void)installProviderAttribution
+{
+    NSView *content=[(NSBox *)[self view] contentView];
+    if([content viewWithTag:0x4D5A41]) return;
+    // Retain the per-result Src logos and website menus; add an explicit direct credit.
+    for(NSView *child in [content subviews]) {
+        if([child isKindOfClass:[NSScrollView class]]) {
+            NSRect frame=child.frame;
+            frame.origin.y+=42; frame.size.height-=42;
+            child.frame=frame;
+        }
+    }
+    NSString *text=@"Metadata provided by\nTheTVDB and TMDB";
+    NSMutableAttributedString *credit=[[[NSMutableAttributedString alloc] initWithString:text
+        attributes:@{NSFontAttributeName:[NSFont systemFontOfSize:11],
+                     NSForegroundColorAttributeName:[NSColor secondaryLabelColor]}] autorelease];
+    [credit addAttribute:NSLinkAttributeName value:[NSURL URLWithString:@"https://thetvdb.com/"]
+        range:[text rangeOfString:@"TheTVDB"]];
+    [credit addAttribute:NSLinkAttributeName value:[NSURL URLWithString:@"https://www.themoviedb.org/"]
+        range:[text rangeOfString:@"TMDB"]];
+    NSTextField *label=[NSTextField wrappingLabelWithString:@""];
+    label.tag=0x4D5A41; label.selectable=YES; label.allowsEditingTextAttributes=YES;
+    label.attributedStringValue=credit;
+    label.frame=NSMakeRect(18,10,content.bounds.size.width-36,36);
+    label.autoresizingMask=NSViewWidthSizable|NSViewMaxYMargin;
+    label.toolTip=@"Visit the metadata providers' websites. TheTVDB and TMDB are separate services.";
+    [content addSubview:label];
 }
 
 - (NSString *)nibName

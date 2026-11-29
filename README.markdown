@@ -98,17 +98,49 @@ See [Sparkle’s publishing instructions](https://sparkle-project.org/documentat
 | TheMovieDb legacy Objective-C provider | Removed in favor of TheMovieDbNG, avoiding duplicate results and obsolete ASIHTTP transport. |
 | Amazon / TagChimp | Removed stale schemes; their source/targets were already absent from this checkout. |
 
-Open **MetaZ → TheTVDB Settings…** and enter a **v4 API key** and, if required by
-that key, a subscriber PIN. Obtain these from [TheTVDB](https://thetvdb.com/dashboard/account/apikey).
-The old embedded v3 key cannot authenticate against v4. Credentials are saved in
-macOS Keychain; bearer tokens stay in memory and are renewed after authentication
-expiry. Clearing the fields removes the saved credentials. Developers may instead
-set `TVDB_API_KEY` and optional `TVDB_PIN` in the launch environment (these override
-Keychain). Searches without credentials report a configuration error.
+TheTVDB uses a **per-project key supplied by the app publisher**. Individual
+users should not apply for their own API key. With an approved licensed project,
+users do not need a subscription PIN. If the project instead uses the user-supported
+model, users enter their own subscriber PIN in **MetaZ → TheTVDB Settings…**;
+only that personal PIN is stored in macOS Keychain. Bearer tokens stay in memory.
+Clearing the PIN field removes the saved PIN.
+[TheTVDB explains the two access models here](https://support.thetvdb.com/kb/faq.php?id=81).
 
-Provider data/artwork are supplied by [TheTVDB](https://thetvdb.com/) and
-[TMDB](https://www.themoviedb.org/). Their availability, key permissions, and usage
-terms apply. No personal TheTVDB credentials are included in the repository.
+### Publisher project-key setup
+
+Keep the project's API key out of Git. Supply it to publisher builds through a
+private configuration file or CI secret. Create the ignored local configuration:
+
+```bash
+cp Config/ProviderKeys.example.plist Config/ProviderKeys.local.plist
+chmod 600 Config/ProviderKeys.local.plist
+# Edit TVDBProjectAPIKey in the local file, then:
+./build.sh --open
+# Or explicitly choose a private file for a publisher build:
+./build.sh --universal --provider-keys /path/to/ProviderKeys.private.plist
+```
+
+`build.sh` inserts the project key into the built TheTVDB plugin before signing.
+It does not print the value or change a tracked source plist. CI/publishers may
+instead set `METAZ_TVDB_PROJECT_API_KEY` from their secret store, or point
+`METAZ_PROVIDER_KEYS_FILE` at a private plist. Do not store a subscriber PIN in
+these build inputs. Direct Xcode development launches can use `TVDB_API_KEY` and
+optional `TVDB_PIN` as runtime overrides; ordinary users do not need them.
+
+A distributed desktop app's project key is **extractable from the app**. Encrypting
+it with a decryption key shipped in the same app does not make it confidential.
+The ignored config/CI secret protects source history and build logs; it does not
+hide the key from recipients of a configured build. Keep configured binaries local
+until TheTVDB's project approval and key-distribution terms are understood. A
+server-side proxy can keep a key off client machines if that is required later.
+No key or a newly issued key is not evidence that free access has been approved.
+
+An unconfigured build leaves TheTVDB unavailable and keeps TMDB available. The old
+embedded TVDB v3 key is not used. Provider data/artwork are supplied by
+[TheTVDB](https://thetvdb.com/) and [TMDB](https://www.themoviedb.org/); their key
+permissions, usage terms, and availability apply. Search results retain their provider
+logos and display direct attribution links beneath the results. **About MetaZ** also
+includes TheTVDB's linked credit and TMDB's approved logo and non-endorsement notice.
 
 ## Fix forced subtitles
 
@@ -136,10 +168,15 @@ also depends on language selection and subtitle-track associations.
 ```bash
 Tests/run-tests.sh                  # standalone subtitle tests; TVDB fixtures after Release build
 python3 Scripts/security-audit.py    # online OSV + upstream Sparkle advisory check
+Tests/run-tvdb-live.sh              # opt-in live TVDB login and episode searches using private config
 ```
 
-The tests exercise flag round trips, malformed files, unchanged originals, TVDB v4
-pagination/decoding, DVD numbering, and cancellation. If FFmpeg and ffprobe happen
+The offline tests exercise flag round trips, malformed files, unchanged originals,
+TVDB v4 pagination/decoding, DVD numbering, and cancellation. The separate live
+TVDB check uses the production provider code to authenticate without a subscriber
+PIN and verify real episode metadata for Breaking Bad and Severance. It accepts
+an optional private plist path and never prints the key, token, or response body;
+it is not run automatically in CI. If FFmpeg and ffprobe happen
 to be installed, they also verify that real MP4 media packet hashes and timestamps
 are unchanged. These tools are optional and are not runtime dependencies.
 

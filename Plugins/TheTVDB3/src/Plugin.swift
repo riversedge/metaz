@@ -56,17 +56,16 @@ import MetaZKit
     @objc func configureCredentials(_ sender: Any?) {
         let alert = NSAlert()
         alert.messageText = "TheTVDB v4 Settings"
-        alert.informativeText = "Enter your v4 API key and subscriber PIN (if your key requires one). Credentials are stored in macOS Keychain."
-        alert.addButton(withTitle: "Save"); alert.addButton(withTitle: "Cancel")
-        let view = NSView(frame: NSRect(x: 0, y: 0, width: 360, height: 100))
-        let key = NSSecureTextField(frame: NSRect(x: 0, y: 60, width: 360, height: 24))
-        key.placeholderString = "TheTVDB v4 API key"; key.stringValue = Token.credential("apikey") ?? ""
-        let pin = NSSecureTextField(frame: NSRect(x: 0, y: 20, width: 360, height: 24))
-        pin.placeholderString = "Subscriber PIN (optional)"; pin.stringValue = Token.credential("pin") ?? ""
-        view.addSubview(key); view.addSubview(pin); alert.accessoryView = view
+        alert.informativeText = Token.projectAPIKey() == nil
+            ? "This build has no TheTVDB project key. The app publisher must configure it; individual users do not need to request an API key."
+            : "MetaZ includes a project API key. Enter your personal subscriber PIN only if this project's access model requires one. The PIN is stored in macOS Keychain."
+        alert.addButton(withTitle: "Save PIN"); alert.addButton(withTitle: "Cancel")
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: 360, height: 50))
+        let pin = NSSecureTextField(frame: NSRect(x: 0, y: 15, width: 360, height: 24))
+        pin.placeholderString = "Subscriber PIN (only if required)"; pin.stringValue = Token.subscriberPIN() ?? ""
+        view.addSubview(pin); alert.accessoryView = view
         if alert.runModal() == .alertFirstButtonReturn {
-            do { try Token.save(key.stringValue.trimmingCharacters(in: .whitespacesAndNewlines), account: "apikey")
-                 try Token.save(pin.stringValue.trimmingCharacters(in: .whitespacesAndNewlines), account: "pin") }
+            do { try Token.savePIN(pin.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)) }
             catch { NSAlert(error: error).runModal() }
         }
     }

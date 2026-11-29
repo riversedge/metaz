@@ -272,6 +272,7 @@
 		1BFEDE0118349138008A17D3 /* PosterBackgroundError.png in Resources */ = {isa = PBXBuildFile; fileRef = 1BFEDDFE18349138008A17D3 /* PosterBackgroundError.png */; };
 		1BFEDE0218349138008A17D3 /* PosterBackgroundMultiple.png in Resources */ = {isa = PBXBuildFile; fileRef = 1BFEDDFF18349138008A17D3 /* PosterBackgroundMultiple.png */; };
 		7F4F84D818CD1F8A00D002DA /* NSString+NumericCompare.m in Sources */ = {isa = PBXBuildFile; fileRef = 7F4F84D618CD1F8000D002DA /* NSString+NumericCompare.m */; };
+		831C59A356079231D31B0A4B /* tmdb-attribution.png in Resources */ = {isa = PBXBuildFile; fileRef = ADC5D4CFA84AA8163CC56312 /* tmdb-attribution.png */; };
 		8D11072D0486CEB800E47090 /* main.m in Sources */ = {isa = PBXBuildFile; fileRef = 29B97316FDCFA39411CA2CEA /* main.m */; settings = {ATTRIBUTES = (); }; };
 		8D11072F0486CEB800E47090 /* Cocoa.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1058C7A1FEA54F0111CA2CBB /* Cocoa.framework */; };
 		912B697AB702D4286C5B4189 /* MZUpdater.m in Sources */ = {isa = PBXBuildFile; fileRef = 03271E3B4468CCB9DFF75061 /* MZUpdater.m */; };
@@ -824,6 +825,7 @@
 		8D1107310486CEB800E47090 /* Info.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = Info.plist; path = App/Info.plist; sourceTree = "<group>"; };
 		8D1107320486CEB800E47090 /* MetaZ.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MetaZ.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		99FEAC18081435037CD30673 /* MZSubtitleFile.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; name = MZSubtitleFile.m; path = App/src/MZSubtitleFile.m; sourceTree = "<group>"; };
+		ADC5D4CFA84AA8163CC56312 /* tmdb-attribution.png */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = image.png; name = "tmdb-attribution.png"; path = "App/resources/Attribution/tmdb-attribution.png"; sourceTree = "<group>"; };
 		B647833C7E43F189E3D24D51 /* MZSubtitleFile.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; name = MZSubtitleFile.h; path = App/src/MZSubtitleFile.h; sourceTree = "<group>"; };
 		C767929E0E309D717AAE1FFE /* MZUpdater.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; name = MZUpdater.h; path = App/src/MZUpdater.h; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -1628,6 +1630,7 @@
 				407296A5211B1260828E9E41 /* MZSubtitleEditor.m */,
 				C767929E0E309D717AAE1FFE /* MZUpdater.h */,
 				03271E3B4468CCB9DFF75061 /* MZUpdater.m */,
+				ADC5D4CFA84AA8163CC56312 /* tmdb-attribution.png */,
 			);
 			name = MetaZ;
 			sourceTree = "<group>";
@@ -2087,6 +2090,7 @@
 				1B8CB5E414AA31C500F859F7 /* modified.tiff in Resources */,
 				1B35446915B1D96B0033DD74 /* MetaZ.sdef in Resources */,
 				1B31C37E16538DC300853E10 /* SearchView.xib in Resources */,
+				831C59A356079231D31B0A4B /* tmdb-attribution.png in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

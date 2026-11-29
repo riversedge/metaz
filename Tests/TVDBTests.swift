@@ -38,6 +38,10 @@ final class FixtureSearch: Search {
 }
 @main struct TVDBTests {
     static func main() throws {
+        check(Token.projectAPIKey(environment: [:], bundleInfo: [:]) == nil, "no key in an unconfigured build")
+        check(Token.projectAPIKey(environment: [:], bundleInfo: ["MZTVDBProjectAPIKey": " fixture-project "]) == "fixture-project", "publisher key from bundle")
+        check(Token.projectAPIKey(environment: ["TVDB_API_KEY": "development-key"], bundleInfo: ["MZTVDBProjectAPIKey": "fixture-project"]) == "development-key", "explicit development override")
+        check(Token.projectAPIKey(environment: ["TVDB_API_KEY": "  "], bundleInfo: ["MZTVDBProjectAPIKey": "fixture-project"]) == "fixture-project", "blank override does not hide publisher key")
         let recorder = Recorder()
         let search = FixtureSearch(show: "A & B + C?", delegate: recorder)
         try search.do_search()

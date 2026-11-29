@@ -6,8 +6,8 @@ enum TheTVDBError: LocalizedError {
     case missingCredentials, invalidResponse, keychain(OSStatus)
     var errorDescription: String? {
         switch self {
-        case .missingCredentials: return "Configure a TheTVDB v4 API key and optional subscriber PIN in MetaZ → TheTVDB Settings…."
-        case .invalidResponse: return "TheTVDB returned an invalid authentication response. Check your v4 API key and subscriber PIN."
+        case .missingCredentials: return "This build has no TheTVDB project API key. The app publisher must configure it; individual users do not need their own API key."
+        case .invalidResponse: return "TheTVDB could not authenticate this project. Its access may be pending approval, or its access model may require a subscriber PIN."
         case .keychain(let status): return "Unable to access TheTVDB credentials in Keychain (\(status))."
         }
     }
@@ -20,19 +20,31 @@ class Token {
     private var expires = Date.distantPast
     private static let service = "io.metaz.TheTVDB4"
 
-    static func credential(_ account: String) -> String? {
+    // A project key is supplied by the publisher, not collected from individual users.
+    // The explicit inputs also let tests verify precedence without accessing Keychain.
+    static func projectAPIKey(environment: [String: String] = ProcessInfo.processInfo.environment,
+                              bundleInfo: [String: Any] = Bundle(for: Plugin.self).infoDictionary ?? [:]) -> String? {
+        for candidate in [environment["TVDB_API_KEY"], bundleInfo["MZTVDBProjectAPIKey"] as? String] {
+            if let value = candidate?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty {
+                return value
+            }
+        }
+        return nil
+    }
+
+    static func subscriberPIN() -> String? {
         var result: CFTypeRef?
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service, kSecAttrAccount as String: account,
+            kSecAttrService as String: service, kSecAttrAccount as String: "pin",
             kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
         guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
               let data = result as? Data else { return nil }
         return String(data: data, encoding: .utf8)
     }
 
-    static func save(_ value: String, account: String) throws {
+    static func savePIN(_ value: String) throws {
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service, kSecAttrAccount as String: account]
+            kSecAttrService as String: service, kSecAttrAccount as String: "pin"]
         let status: OSStatus
         if value.isEmpty {
             status = SecItemDelete(query as CFDictionary)
@@ -56,10 +68,10 @@ class Token {
         return try queue.sync {
             if let value = current, Date() < expires { return value }
             let env = ProcessInfo.processInfo.environment
-            guard let key = env["TVDB_API_KEY"] ?? Token.credential("apikey"), !key.isEmpty
+            guard let key = Token.projectAPIKey()
                 else { throw TheTVDBError.missingCredentials }
             var login = ["apikey": key]
-            if let pin = env["TVDB_PIN"] ?? Token.credential("pin"), !pin.isEmpty { login["pin"] = pin }
+            if let pin = env["TVDB_PIN"] ?? Token.subscriberPIN(), !pin.isEmpty { login["pin"] = pin }
             let body = try JSONEncoder().encode(login)
             let url = URL(string: "\(Search.basePath)/login")!
             guard let data = try URLSession.dataSync(url: url, method: "POST", body: body,
