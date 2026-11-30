@@ -35,7 +35,7 @@ int main(int argc,const char **argv) { @autoreleasepool {
     NSString *dir=[NSTemporaryDirectory() stringByAppendingPathComponent:[[NSUUID UUID] UUIDString]];
     [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
     NSURL *source=[NSURL fileURLWithPath:[dir stringByAppendingPathComponent:@"source.mp4"]];
-    for(NSNumber *ext in @[@NO,@YES]) for(NSNumber *ver in @[@NO,@YES]) for(NSNumber *flag in @[@0,@0x20000000,@0x40000000,@0xC0000000]) {
+    for(NSNumber *ext in @[@NO,@YES]) for(NSNumber *ver in @[@NO,@YES]) for(NSNumber *flag in @[@0,@0x20000000,@0x40000000,@0x80000000,@0xC0000000]) {
         NSData *original=fixture(flag.unsignedIntValue,ext.boolValue,ver.boolValue); [original writeToURL:source atomically:YES]; NSError *error=nil;
         MZSubtitleFile *file=[[[MZSubtitleFile alloc] initWithURL:source error:&error] autorelease];
         check(file!=nil,error.description); check(file.tracks.count==1,@"one timed-text track");
@@ -50,6 +50,7 @@ int main(int argc,const char **argv) { @autoreleasepool {
         NSUInteger changes=0; for(NSUInteger i=0;i<original.length;i++) changes+=((const uint8_t *)original.bytes)[i]!=((const uint8_t *)saved.bytes)[i];
         check(changes<=1,@"only the high flag byte changes");
         MZSubtitleFile *reload=[[[MZSubtitleFile alloc] initWithURL:out error:&error] autorelease]; check(((MZSubtitleTrack *)reload.tracks[0]).forced,@"forced flag survives reload");
+        check(((MZSubtitleTrack *)reload.tracks[0]).hasForcedSamples,@"all-forced always sets the required some-forced flag");
         check(![file saveCopyToURL:source error:&error],@"cannot overwrite source");
         check(![file saveCopyToURL:out error:&error],@"cannot overwrite an existing destination");
         MZSubtitleTrack *loaded=reload.tracks[0]; loaded.forced=NO;
@@ -128,5 +129,5 @@ int main(int argc,const char **argv) { @autoreleasepool {
         ((MZSubtitleTrack *)file.tracks[0]).forced=YES;
         check([file saveCopyToURL:[NSURL fileURLWithPath:[real.path stringByAppendingString:@".forced.mp4"]] error:&error],error.description);
     }
-    [[NSFileManager defaultManager] removeItemAtPath:dir error:NULL]; puts("Subtitle tests passed (16 round trips, unsupported/mixed tracks, chapter exclusion, malformed files, original preservation).");
+    [[NSFileManager defaultManager] removeItemAtPath:dir error:NULL]; puts("Subtitle tests passed (20 round trips, unsupported/mixed tracks, chapter exclusion, malformed files, original preservation).");
 } return 0; }

@@ -5,6 +5,9 @@ mkdir -p build/tests
 Tests/ProviderConfigTests.sh
 xcrun clang -fno-objc-arc -fblocks -framework Foundation -I App/src \
     App/src/MZSubtitleFile.m Tests/SubtitleTests.m -o build/tests/subtitles
+xcrun clang -fno-objc-arc -fblocks -framework Foundation -I App/src \
+    App/src/MZSubtitleFile.m Tests/SubtitlePairingTests.m -o build/tests/subtitle-pairing
+build/tests/subtitle-pairing
 if command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null; then
     work=$(mktemp -d "$PWD/build/tests/media.XXXXXX")
     printf '1\n00:00:00,000 --> 00:00:01,000\nHello\n' > "$work/subtitles.srt"
@@ -18,6 +21,19 @@ if command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null; then
     done
     cmp "$work/source.mp4.packets.json" "$work/source.mp4.forced.mp4.packets.json"
     echo 'Real MP4 packet hashes and timestamps are unchanged.'
+    for layout in front end; do
+        movflags=0; if [[ "$layout" == front ]]; then movflags=+faststart; fi
+        ffmpeg -v error -f lavfi -i color=c=black:s=64x64:d=2 -i "$work/subtitles.srt" -i "$work/subtitles.srt" \
+            -map 0:v -map 1:s -map 2:s -c:v libx264 -c:s mov_text \
+            -metadata:s:s:0 language=eng -metadata:s:s:1 language=eng \
+            -movflags "$movflags" "$work/pair-$layout.mp4"
+        build/tests/subtitle-pairing "$work/pair-$layout.mp4"
+        for input in "$work/pair-$layout.mp4" "$work/pair-$layout.mp4.paired.mp4"; do
+            ffprobe -v error -show_packets -show_data_hash sha256 -of json "$input" > "$input.packets.json"
+        done
+        cmp "$work/pair-$layout.mp4.packets.json" "$work/pair-$layout.mp4.paired.mp4.packets.json"
+    done
+    echo 'Real MP4 pairing preserves packet hashes and timestamps with moov before/after media.'
 else
     build/tests/subtitles
 fi

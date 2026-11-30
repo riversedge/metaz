@@ -87,10 +87,14 @@ package scan. See [dependency provenance](docs/dependencies.md).
 - Network transport errors now propagate correctly instead of being swallowed;
   displayed HTTP errors omit query strings. Search strings escape reserved query
   characters. System profiling is disabled by default.
-- Subtitle edits are restricted to bounded movie-box parsing and existing `tx3g`
-  flag words. Saving requires a new filename, checks source metadata, verifies the
-  copied movie box, and leaves the source untouched. Tests cover malformed box
-  boundaries and real-file packet preservation. This editor does not decode media.
+- Subtitle edits use bounded movie-box parsing for `tx3g` flags, `forc` references,
+  language tags, alternate groups, and track-enabled flags. Pairings are validated
+  before saving. Saving requires a new filename, checks the source and copied movie
+  box, then reopens and validates the result before publishing it. Metadata growth
+  retires the old movie box and appends the new one without moving media or changing
+  chunk offsets. Unsupported track bytes and unrelated references are preserved.
+  Tests cover malformed boxes, invalid pairings, and real-file packet preservation
+  with metadata before or after media. This editor does not decode media.
 - Hardened-runtime releases retain `disable-library-validation` to support existing
   third-party plugins and the Apple Events entitlement to retain TV/AppleScript
   integration. A user-installed native plugin executes with the app’s privileges;

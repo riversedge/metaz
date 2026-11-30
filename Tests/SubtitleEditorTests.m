@@ -31,7 +31,7 @@ static NSData *box(NSString *name, NSData *payload) {
     return join(@[word((uint32_t)payload.length+8),[name dataUsingEncoding:NSASCIIStringEncoding],payload]);
 }
 static NSData *trackFixture(NSString *format, uint32_t trackID, NSString *label, uint32_t flags) {
-    NSMutableData *tk=[NSMutableData dataWithLength:16];
+    NSMutableData *tk=[NSMutableData dataWithLength:84];
     [tk replaceBytesInRange:NSMakeRange(12,4) withBytes:word(trackID).bytes];
     NSMutableData *md=[NSMutableData dataWithLength:22];
     uint16_t language=CFSwapInt16HostToBig((5<<10)|(14<<5)|7);
@@ -91,6 +91,41 @@ int main(void) { @autoreleasepool {
     check([table.tableColumns[0].identifier isEqual:@"forced"],@"forced checkbox is the first table column");
     files.selectedObjects=@[text];
     check(((MZSubtitleTrack *)model.tracks[0]).forced,@"same selection preserves unsaved subtitle changes");
+    [forcedControl performClick:nil]; // Regular track should not force every sample.
+    NSPopUpButton *companion=[editor valueForKey:@"companion"];
+    NSButton *configure=[editor valueForKey:@"configurePair"];
+    for(NSMenuItem *item in companion.itemArray) if([item.representedObject unsignedIntValue]==8) [companion selectItem:item];
+    [editor performSelector:@selector(companionChanged:) withObject:companion];
+    check(!save.enabled && configure.enabled,@"invalid group blocks saving a newly selected companion");
+    [configure performClick:nil];
+    check(save.enabled && [trackStatus.stringValue containsString:@"Pair valid"],@"Configure Pair fixes the pair and enables saving");
+    MZSubtitleTrack *regular=model.tracks[0], *target=model.tracks[1];
+    check(regular.forcedCompanionTrackID==target.trackID && !regular.forced && target.forced && regular.enabled && !target.enabled,@"pair role controls configured");
+    NSTextField *language=[editor valueForKey:@"language"], *group=[editor valueForKey:@"group"], *tag=[editor valueForKey:@"extendedLanguage"];
+    language.stringValue=@"fra";
+    [editor controlTextDidEndEditing:[NSNotification notificationWithName:NSControlTextDidEndEditingNotification object:language]];
+    check(!save.enabled && [trackStatus.stringValue containsString:@"language codes"],@"language mismatch is explained and blocks save");
+    [configure performClick:nil]; check(save.enabled && [target.language isEqual:@"fra"],@"Configure Pair matches language");
+    tag.stringValue=@"fr-FR";
+    [editor controlTextDidEndEditing:[NSNotification notificationWithName:NSControlTextDidEndEditingNotification object:tag]];
+    check(!save.enabled && [trackStatus.stringValue containsString:@"language tags"],@"extended language mismatch blocks save");
+    [configure performClick:nil]; check(save.enabled && [target.extendedLanguage isEqual:@"fr-FR"],@"Configure Pair matches extended language");
+    group.stringValue=@"32768";
+    [editor controlTextDidEndEditing:[NSNotification notificationWithName:NSControlTextDidEndEditingNotification object:group]];
+    check(!save.enabled && [trackStatus.stringValue containsString:@"32767"],@"out-of-range group input blocks save");
+    group.stringValue=[NSString stringWithFormat:@"%d",regular.alternateGroup];
+    [editor controlTextDidEndEditing:[NSNotification notificationWithName:NSControlTextDidEndEditingNotification object:group]];
+    check(save.enabled,@"correcting group input restores save");
+    [tabs layoutSubtreeIfNeeded];
+    check(NSContainsRect(view.bounds,companion.frame) && NSContainsRect(view.bounds,configure.frame),@"pair controls visible in narrow tab");
+    NSURL *paired=[NSURL fileURLWithPath:[dir stringByAppendingPathComponent:@"paired.mp4"]]; NSError *pairError=nil;
+    check([model saveCopyToURL:paired error:&pairError],pairError.description);
+    SubtitleTestSelection *pairedSelection=[[[SubtitleTestSelection alloc] init] autorelease]; pairedSelection.loadedFileName=paired.path;
+    files.selectedObjects=@[pairedSelection];
+    waitFor(^BOOL{ return save.enabled && [status.stringValue containsString:@"paired.mp4"]; });
+    check([companion.selectedItem.representedObject unsignedIntValue]==8 && [trackStatus.stringValue containsString:@"Pair valid"],@"existing companion selected automatically after reload");
+    [companion selectItemAtIndex:0]; [editor performSelector:@selector(companionChanged:) withObject:companion];
+    check(((MZSubtitleTrack *)((MZSubtitleFile *)[editor valueForKey:@"file"]).tracks[0]).forcedCompanionTrackID==0,@"None removes companion association");
     files.selectedObjects=@[unsupported];
     check(table.numberOfRows==0 && !save.enabled,@"previous video's rows clear while loading");
     waitFor(^BOOL{ return table.numberOfRows==1; });

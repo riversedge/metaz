@@ -174,11 +174,41 @@ includes TheTVDB's linked credit and TMDB's approved logo and non-endorsement no
    or select its row and use **Force entire selected subtitle track** below the table.
 4. Choose **Save Copy…** and a new filename.
 
-The editor changes the MP4 `tx3g` display flags without re-encoding or moving media
+For a separate full-subtitle/forced-narrative pair (the Subler workflow):
+
+1. Select the **regular** track, for example **track 5 — English [CC]**.
+2. In **Forced companion**, choose **track 4 — English forced narrative**.
+3. Click **Configure Pair**. This copies the regular track's language code and
+   extended language tag to its companion, marks every companion sample forced,
+   clears all-samples-forced on the regular track, puts editable subtitle tracks
+   in one nonzero alternate group separate from audio/video, and enables only
+   the selected regular subtitle track.
+4. Check that the status says **Pair valid**, then choose **Save Copy…**.
+
+The selector reads existing `forc` references. Choose **None** to remove a link.
+It never guesses a companion from its name or language. **Language** accepts a
+three-letter code such as `eng`; **Language tag** accepts an optional extended
+tag such as `en-US`; **Group** and **Enabled** expose the track-header settings.
+You can edit these manually instead of using **Configure Pair**.
+
+Saving is blocked for self-links, missing or unsupported companions, multiple
+references, chains/cycles, mismatched languages/tags, incorrect forced roles,
+zero/mismatched subtitle groups, a subtitle group shared with audio/video/chapters,
+or a group without exactly one enabled regular track. The status explains what
+needs fixing. **Configure Pair** normalizes all editable subtitle groups and
+their enabled flags; it does not change other subtitle languages except that of
+the chosen companion. Unsupported tracks and unrelated references are preserved.
+
+The editor changes MP4 `tx3g` display flags and pairing metadata without re-encoding or moving media
 samples. The original is preserved, including unsaved metadata edits in the main
 editor; save those edits first if they should be included in the subtitle copy.
 The copy is a separate file and is not automatically added to the write queue.
 Existing destination files cannot be overwritten.
+When references or language tags enlarge or shrink the movie metadata, the saved
+copy replaces the old movie box with free space and appends the updated movie
+box. Sample offsets and media bytes remain intact; the file may grow and its
+metadata may move from the beginning to the end. Files ending in an open-ended
+media atom larger than 4 GiB require remuxing before metadata growth is possible.
 
 The table lists each embedded subtitle track's format and name (when present in
 track-name metadata or the media handler label). Files without a name show
@@ -192,7 +222,7 @@ Only `tx3g` timed text is editable; unsupported tracks are preserved unchanged
 when saving a copy. Audio, video, and chapter tracks are excluded. If no editable
 subtitles are present, **Save Copy…** is disabled.
 
-Selecting a different video discards unsaved subtitle checkbox changes, so save
+Selecting a different video discards unsaved subtitle settings, so save
 the copy first. Empty or multiple selections clear the table. Loading failures
 appear in the tab instead of leaving the previous video's subtitles visible.
 
@@ -211,7 +241,8 @@ python3 Scripts/security-audit.py    # online OSV + upstream Sparkle advisory ch
 Tests/run-tvdb-live.sh              # opt-in live TVDB login and episode searches using private config
 ```
 
-The offline tests exercise flag round trips, unsupported track preservation,
+The offline tests exercise flag round trips, adding/replacing/removing companion
+links, language/group validation, unsupported track preservation,
 automatic selection changes, malformed files, unchanged originals,
 TVDB v4 pagination/decoding, DVD numbering, and cancellation. The separate live
 TVDB check uses the production provider code to authenticate without a subscriber
@@ -219,7 +250,8 @@ PIN and verify real episode metadata for Breaking Bad and Severance. It accepts
 an optional private plist path and never prints the key, token, or response body;
 it is not run automatically in CI. If FFmpeg and ffprobe happen
 to be installed, they also verify that real MP4 media packet hashes and timestamps
-are unchanged. These tools are optional and are not runtime dependencies.
+are unchanged after flag and pairing edits, with movie metadata before or after
+the media. These tools are optional and are not runtime dependencies.
 
 See [SECURITY.md](SECURITY.md) for findings, mitigations, remaining limits, and
 [docs/dependencies.md](docs/dependencies.md) for native helper provenance and rebuild
