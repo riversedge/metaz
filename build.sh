@@ -6,11 +6,13 @@ usage() {
 Usage: ./build.sh [--universal | --arch arm64 | --arch x86_64]
                   [--configuration Debug|Release] [--sign IDENTITY]
                   [--provider-keys PRIVATE_PLIST]
-                  [--notarize KEYCHAIN_PROFILE] [--skip-bootstrap] [--open]
+                  [--dmg] [--notarize KEYCHAIN_PROFILE] [--skip-bootstrap] [--open]
 Defaults: Release, host architecture, ad-hoc signing (no Apple account needed).
 Output: build/Release/MetaZ.app (or build/Debug/MetaZ.app).
 --sign accepts a codesign identity, e.g. "Developer ID Application: Name (TEAM)".
 --notarize submits to Apple using credentials previously saved with notarytool.
+--dmg also creates build/<configuration>/MetaZ-<version>.dmg for drag-to-install.
+      Uses --sign for the image too; --notarize notarizes and staples the image.
 --provider-keys reads project keys from a private plist; key values are never logged.
 HELP
 }
@@ -20,6 +22,7 @@ identity=-
 profile=
 bootstrap=1
 launch=0
+make_dmg=0
 provider_keys_file=${METAZ_PROVIDER_KEYS_FILE:-"$PWD/Config/ProviderKeys.local.plist"}
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -37,6 +40,7 @@ while [[ $# -gt 0 ]]; do
             esac
             shift 2 ;;
         --skip-bootstrap) bootstrap=0; shift ;;
+        --dmg) make_dmg=1; shift ;;
         --open) launch=1; shift ;;
         -h|--help) usage; exit 0 ;;
         *) usage; exit 2 ;;
@@ -92,13 +96,36 @@ done < <(find "$app/Contents" -depth -type d \( -name '*.framework' -o -name '*.
 codesign "${sign_args[@]}" --entitlements App/MetaZ.entitlements "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 for requested in $arch; do lipo "$app/Contents/MacOS/MetaZ" -verify_arch "$requested"; done
+version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")
+archive_base="$PWD/build/$configuration/MetaZ-$version"
+if [[ $make_dmg == 1 ]]; then
+    dmg="$archive_base.dmg"
+    bash Scripts/create-dmg.bash "$app" "$dmg"
+    bundle_id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")
+    dmg_sign_args=(--force --sign "$identity" --identifier "$bundle_id.dmg")
+    if [[ "$identity" != - ]]; then dmg_sign_args+=(--timestamp); fi
+    codesign "${dmg_sign_args[@]}" "$dmg"
+    codesign --verify --strict --verbose=2 "$dmg"
+fi
 if [[ -n "$profile" ]]; then
-    zip="$PWD/build/$configuration/MetaZ-1.1.0.zip"
-    ditto -c -k --keepParent "$app" "$zip"
-    xcrun notarytool submit "$zip" --keychain-profile "$profile" --wait
+    zip="$archive_base.zip"
+    if [[ $make_dmg == 1 ]]; then
+        # Notarize the outer container; Apple also issues a ticket for its app.
+        submission="$dmg"
+    else
+        ditto -c -k --keepParent "$app" "$zip"
+        submission="$zip"
+    fi
+    xcrun notarytool submit "$submission" --keychain-profile "$profile" --wait
     xcrun stapler staple "$app"
     xcrun stapler validate "$app"
+    if [[ $make_dmg == 1 ]]; then
+        xcrun stapler staple "$dmg"
+        xcrun stapler validate "$dmg"
+        codesign --verify --strict --verbose=2 "$dmg"
+    fi
     ditto -c -k --keepParent "$app" "$zip"
 fi
 printf '\nBuilt and signed: %s\n' "$app"
+if [[ $make_dmg == 1 ]]; then printf 'Disk image: %s\n' "$dmg"; fi
 if [[ $launch == 1 ]]; then open "$app"; fi

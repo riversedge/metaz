@@ -43,9 +43,57 @@ static NSDictionary *MZChild(NSData *data, NSDictionary *parent, NSString *type)
     return nil;
 }
 
+static NSString *MZSubtitleName(NSData *data, NSRange range) {
+    if(!range.length) return nil;
+    // Names are small metadata strings; cap decoding even for an oversized field.
+    range.length=MIN(range.length,16384);
+    const uint8_t *bytes=(const uint8_t *)data.bytes+range.location;
+    BOOL utf16=range.length>=2 && ((bytes[0]==0xFE && bytes[1]==0xFF) || (bytes[0]==0xFF && bytes[1]==0xFE));
+    NSUInteger length=0;
+    if(utf16) {
+        length=2;
+        while(length+1<range.length && (bytes[length] || bytes[length+1])) length+=2;
+    } else while(length<range.length && bytes[length]) length++;
+    NSData *text=[data subdataWithRange:NSMakeRange(range.location,length)];
+    NSString *name=[[[NSString alloc] initWithData:text encoding:utf16 ? NSUTF16StringEncoding : NSUTF8StringEncoding] autorelease];
+    if(!name && !utf16) name=[[[NSString alloc] initWithData:text encoding:NSMacOSRomanStringEncoding] autorelease];
+    name=[name stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    return name.length ? name : nil;
+}
+static NSString *MZTrackName(NSData *data, NSDictionary *track, NSDictionary *hdlr) {
+    NSDictionary *udta=MZChild(data,track,@"udta");
+    if(udta) {
+        // QuickTime track names have reserved/language fields before the string.
+        NSDictionary *tnam=MZChild(data,udta,@"tnam");
+        if(tnam && MZPayload(tnam).length>6) {
+            NSRange range=MZPayload(tnam); range.location+=6; range.length-=6;
+            NSString *name=MZSubtitleName(data,range);
+            if(name) return name;
+        }
+        // MP4v2/Subler-style track names are stored as raw UTF-8 in udta.name.
+        NSDictionary *nameAtom=MZChild(data,udta,@"name");
+        if(nameAtom) {
+            NSString *name=MZSubtitleName(data,MZPayload(nameAtom));
+            if(name) return name;
+        }
+    }
+    // Muxers also commonly put a human-readable label in the media handler.
+    if(hdlr && MZPayload(hdlr).length>24) {
+        NSRange range=MZPayload(hdlr); range.location+=24; range.length-=24;
+        if(MZRead32(data,MZPayload(hdlr).location+4)==0x6D686C72) {
+            // Legacy QuickTime mhlr handlers use a Pascal string.
+            uint8_t length=0; [data getBytes:&length range:NSMakeRange(range.location,1)];
+            range.location++; range.length=MIN((NSUInteger)length,range.length-1);
+        }
+        return MZSubtitleName(data,range);
+    }
+    return nil;
+}
+
 @implementation MZSubtitleTrack
-@synthesize trackID, language, forced, hasForcedSamples, flagOffsets;
-- (void)dealloc { [language release]; [flagOffsets release]; [super dealloc]; }
+@synthesize trackID, language, name, format, unsupportedReason, forced, hasForcedSamples, flagOffsets;
+- (BOOL)editable { return flagOffsets.count>0 && unsupportedReason.length==0; }
+- (void)dealloc { [language release]; [name release]; [format release]; [unsupportedReason release]; [flagOffsets release]; [super dealloc]; }
 @end
 
 @implementation MZSubtitleFile {
@@ -56,6 +104,11 @@ static NSDictionary *MZChild(NSData *data, NSDictionary *parent, NSString *type)
     NSDictionary *_attributes;
 }
 @synthesize url = _url, tracks = _tracks;
+- (NSUInteger)editableTrackCount {
+    NSUInteger count=0;
+    for(MZSubtitleTrack *track in _tracks) if(track.editable) count++;
+    return count;
+}
 
 - (id)initWithURL:(NSURL *)url error:(NSError **)error {
     self = [super init];
@@ -93,20 +146,45 @@ static NSDictionary *MZChild(NSData *data, NSDictionary *parent, NSString *type)
         NSDictionary *root = [MZBoxes(_movie, NSMakeRange(0,_movie.length)) firstObject];
         if(MZChild(_movie,root,@"mvex")) @throw [NSException exceptionWithName:@"MP4" reason:@"Fragmented MP4 files are not supported by the subtitle editor." userInfo:nil];
         NSMutableArray *tracks = [NSMutableArray array];
+        // QuickTime chapters are text tracks too, but are not subtitles.
+        NSMutableSet *chapterIDs=[NSMutableSet set];
+        for(NSDictionary *track in MZBoxes(_movie,MZPayload(root))) {
+            if(![track[@"type"] isEqual:@"trak"]) continue;
+            NSDictionary *tref=MZChild(_movie,track,@"tref");
+            NSDictionary *chap=tref ? MZChild(_movie,tref,@"chap") : nil;
+            if(!chap) continue;
+            NSRange refs=MZPayload(chap);
+            if(refs.length%4) @throw [NSException exceptionWithName:@"MP4" reason:@"Invalid chapter references." userInfo:nil];
+            for(NSUInteger pos=refs.location;pos<NSMaxRange(refs);pos+=4)
+                [chapterIDs addObject:@(MZRead32(_movie,pos))];
+        }
         for(NSDictionary *track in MZBoxes(_movie,MZPayload(root))) {
             if(![track[@"type"] isEqual:@"trak"]) continue;
             NSDictionary *mdia=MZChild(_movie,track,@"mdia");
             if(!mdia) continue;
             NSDictionary *minf=MZChild(_movie,mdia,@"minf");
-            if(!minf) continue;
-            NSDictionary *stbl=MZChild(_movie,minf,@"stbl");
-            if(!stbl) continue;
-            NSDictionary *stsd=MZChild(_movie,stbl,@"stsd");
-            if(!stsd || MZPayload(stsd).length < 8) continue;
-            NSRange entries=MZPayload(stsd); entries.location+=8; entries.length-=8;
-            NSArray *descriptions=MZBoxes(_movie,entries);
-            if(descriptions.count != MZRead32(_movie,MZPayload(stsd).location+4))
-                @throw [NSException exceptionWithName:@"MP4" reason:@"Invalid sample-description count." userInfo:nil];
+            NSDictionary *stbl=minf ? MZChild(_movie,minf,@"stbl") : nil;
+            NSDictionary *stsd=stbl ? MZChild(_movie,stbl,@"stsd") : nil;
+            NSArray *descriptions=@[];
+            if(stsd) {
+                if(MZPayload(stsd).length < 8) @throw [NSException exceptionWithName:@"MP4" reason:@"Truncated sample descriptions." userInfo:nil];
+                NSRange entries=MZPayload(stsd); entries.location+=8; entries.length-=8;
+                descriptions=MZBoxes(_movie,entries);
+                if(descriptions.count != MZRead32(_movie,MZPayload(stsd).location+4))
+                    @throw [NSException exceptionWithName:@"MP4" reason:@"Invalid sample-description count." userInfo:nil];
+            }
+            NSDictionary *hdlr=MZChild(_movie,mdia,@"hdlr");
+            NSString *handler=@"";
+            if(hdlr && MZPayload(hdlr).length>=12)
+                handler=[[[NSString alloc] initWithData:[_movie subdataWithRange:NSMakeRange(MZPayload(hdlr).location+8,4)] encoding:NSISOLatin1StringEncoding] autorelease];
+            BOOL subtitle=[@[@"sbtl",@"subt",@"text",@"clcp"] containsObject:handler];
+            NSMutableOrderedSet *formats=[NSMutableOrderedSet orderedSet];
+            for(NSDictionary *sample in descriptions) {
+                NSString *type=sample[@"type"];
+                [formats addObject:type];
+                subtitle |= [@[@"tx3g",@"text",@"wvtt",@"stpp",@"c608",@"c708",@"subp"] containsObject:type];
+            }
+            if(!subtitle) continue;
             NSMutableArray *offsets=[NSMutableArray array]; BOOL all=YES, some=NO;
             for(NSDictionary *sample in descriptions) {
                 if(![sample[@"type"] isEqual:@"tx3g"]) continue;
@@ -117,7 +195,6 @@ static NSDictionary *MZChild(NSData *data, NSDictionary *parent, NSString *type)
                 all &= (flags & 0x80000000) != 0; some |= (flags & 0x40000000) != 0;
                 [offsets addObject:@(offset)];
             }
-            if(!offsets.count) continue;
             NSDictionary *tkhd=MZChild(_movie,track,@"tkhd"), *mdhd=MZChild(_movie,mdia,@"mdhd");
             if(!tkhd || !mdhd) continue;
             NSRange tk=MZPayload(tkhd), md=MZPayload(mdhd);
@@ -131,7 +208,19 @@ static NSDictionary *MZChild(NSData *data, NSDictionary *parent, NSString *type)
             char letters[4]={((lang>>10)&31)+0x60,((lang>>5)&31)+0x60,(lang&31)+0x60,0};
             MZSubtitleTrack *item=[[[MZSubtitleTrack alloc] init] autorelease];
             item.trackID=MZRead32(_movie,tk.location+idOffset); item.language=[NSString stringWithUTF8String:letters];
-            item.flagOffsets=offsets; item.forced=all; item.hasForcedSamples=some;
+            if([chapterIDs containsObject:@(item.trackID)]) continue;
+            item.name=MZTrackName(_movie,track,hdlr);
+            item.format=formats.count ? [[formats array] componentsJoinedByString:@", "] : @"Unknown";
+            if(!descriptions.count) item.unsupportedReason=@"Missing subtitle format information.";
+            else if(formats.count>1) item.unsupportedReason=@"Mixed subtitle formats cannot be edited.";
+            else if(!offsets.count) {
+                if([@[@"subp",@"dvds",@"pgss"] containsObject:formats.firstObject])
+                    item.unsupportedReason=@"Bitmap subtitle forced flags are not supported.";
+                else if([@[@"c608",@"c708"] containsObject:formats.firstObject] || [handler isEqual:@"clcp"])
+                    item.unsupportedReason=@"Closed-caption forced flags are not supported.";
+                else item.unsupportedReason=@"Forced flags can only be edited for tx3g timed text.";
+            }
+            item.flagOffsets=offsets; item.forced=offsets.count>0 && all; item.hasForcedSamples=some;
             [tracks addObject:item];
         }
         _tracks=[tracks copy];
@@ -143,6 +232,10 @@ static NSDictionary *MZChild(NSData *data, NSDictionary *parent, NSString *type)
 }
 
 - (BOOL)saveCopyToURL:(NSURL *)destination error:(NSError **)error {
+    if(!self.editableTrackCount) {
+        if(error) *error=MZSubtitleError(@"This file has no editable timed-text subtitle tracks.");
+        return NO;
+    }
     NSFileManager *manager=[NSFileManager defaultManager];
     if([manager fileExistsAtPath:destination.path]) {
         if(error) *error=MZSubtitleError(@"Choose a new output filename. Existing files and the original are never overwritten.");
@@ -166,6 +259,7 @@ static NSDictionary *MZChild(NSData *data, NSDictionary *parent, NSString *type)
                 if(error) *error=MZSubtitleError(@"The source movie metadata changed. Reload it before saving."); return NO;
             }
             for(MZSubtitleTrack *track in _tracks) {
+                if(!track.editable) continue;
                 BOOL originallyForced=YES;
                 for(NSNumber *number in track.flagOffsets)
                     originallyForced &= (MZRead32(_movie,number.unsignedIntegerValue) & 0x80000000) != 0;

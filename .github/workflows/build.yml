@@ -9,8 +9,8 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-      - name: Build and sign universal app
-        run: ./build.sh --universal
+      - name: Build and sign universal app and disk image
+        run: ./build.sh --universal --dmg
       - name: Subtitle and provider tests
         run: Tests/run-tests.sh
       - name: Dependency advisory scan
@@ -22,4 +22,5 @@ jobs:
           name: MetaZ-1.1.0-universal
           path: |
             build/MetaZ-1.1.0-universal.zip
+            build/Release/MetaZ-1.1.0.dmg
             build/security-audit.json

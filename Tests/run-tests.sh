@@ -22,6 +22,10 @@ else
     build/tests/subtitles
 fi
 if [[ -d build/Release/MetaZKit.framework ]]; then
+    xcrun clang -fno-objc-arc -fblocks -framework Cocoa -I App/src -F build/Release \
+        App/src/MZSubtitleFile.m App/src/MZSubtitleEditor.m Tests/SubtitleEditorTests.m \
+        -o build/tests/subtitle-editor
+    build/tests/subtitle-editor
     xcrun swiftc -swift-version 5 -parse-as-library -module-cache-path build/tests/ModuleCache -F build/Release -framework MetaZKit \
         -Xlinker -rpath -Xlinker "$PWD/build/Release" \
         Plugins/TheTVDB3/src/{JSON,Token,Search,Plugin}.swift Tests/TVDBTests.swift \

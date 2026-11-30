@@ -3,13 +3,19 @@
 #import "FilesArrayController.h"
 #import <MetaZKit/MetaEdits.h>
 
+static void *MZSubtitleSelectionContext=&MZSubtitleSelectionContext;
+
 @implementation MZSubtitleEditor {
     FilesArrayController *_files;
     MZSubtitleFile *_file;
     NSTableView *_table;
     NSTextField *_status;
     NSButton *_save;
+    NSButton *_forced;
+    NSTextField *_trackStatus;
     NSView *_view;
+    NSUInteger _loadGeneration;
+    BOOL _saving;
 }
 - (NSButton *)button:(NSString *)title action:(SEL)action x:(CGFloat)x width:(CGFloat)width {
     NSButton *button=[[[NSButton alloc] initWithFrame:NSMakeRect(x,238,width,32)] autorelease];
@@ -25,22 +31,31 @@
     [self button:@"Use Selected File" action:@selector(useSelected:) x:12 width:145];
     [self button:@"Open File…" action:@selector(openFile:) x:165 width:110];
     _save=[[self button:@"Save Copy…" action:@selector(saveCopy:) x:283 width:105] retain]; _save.enabled=NO;
-    _status=[[NSTextField wrappingLabelWithString:@"Open an MP4/M4V file to inspect its timed-text subtitle tracks."] retain];
+    _status=[[NSTextField wrappingLabelWithString:@"Select a video to inspect its embedded subtitles, or use Open File…."] retain];
     _status.frame=NSMakeRect(16,178,_view.bounds.size.width-32,52);
     _status.autoresizingMask=NSViewWidthSizable|NSViewMinYMargin; [_view addSubview:_status];
     NSScrollView *scroll=[[[NSScrollView alloc] initWithFrame:NSMakeRect(16,65,_view.bounds.size.width-32,105)] autorelease];
-    scroll.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable; scroll.hasVerticalScroller=YES;
+    scroll.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable; scroll.hasVerticalScroller=YES; scroll.hasHorizontalScroller=YES;
     _table=[[NSTableView alloc] initWithFrame:scroll.bounds]; _table.delegate=self; _table.dataSource=self;
-    NSArray *ids=@[@"track",@"language",@"forced",@"samples"];
-    NSArray *labels=@[@"Track",@"Language",@"Force Entire Track",@"Some Forced Flag"];
+    _table.columnAutoresizingStyle=NSTableViewLastColumnOnlyAutoresizingStyle;
+    NSArray *ids=@[@"forced",@"track",@"language",@"format",@"name"];
+    NSArray *labels=@[@"Forced",@"Track",@"Language",@"Format",@"Track Name"];
+    NSArray *widths=@[@50,@40,@60,@55,@180];
     for(NSUInteger i=0;i<ids.count;i++) {
         NSTableColumn *col=[[[NSTableColumn alloc] initWithIdentifier:ids[i]] autorelease];
-        col.title=labels[i]; col.width=i>1 ? 130:65; col.editable=i==2;
-        if(i==2) { NSButtonCell *cell=[[[NSButtonCell alloc] init] autorelease]; [cell setButtonType:NSButtonTypeSwitch]; cell.title=@""; col.dataCell=cell; }
+        col.title=labels[i]; col.width=[widths[i] doubleValue]; col.editable=[ids[i] isEqual:@"forced"];
+        col.minWidth=i==4 ? 90 : [widths[i] doubleValue];
+        col.resizingMask=i==4 ? NSTableColumnAutoresizingMask|NSTableColumnUserResizingMask : NSTableColumnNoResizing;
+        if(i!=4) col.maxWidth=[widths[i] doubleValue];
+        if(col.editable) { NSButtonCell *cell=[[[NSButtonCell alloc] init] autorelease]; [cell setButtonType:NSButtonTypeSwitch]; cell.title=@""; col.dataCell=cell; }
         [_table addTableColumn:col];
     }
     scroll.documentView=_table; [_view addSubview:scroll];
-    NSTextField *help=[NSTextField wrappingLabelWithString:@"Changes are saved to a new copy without re-encoding. “Force Entire Track” makes every subtitle forced. Per-sample forced markers are preserved; clearing the checkbox does not remove those markers. Bitmap subtitles and OCR are not supported."];
+    _forced=[[NSButton checkboxWithTitle:@"Force entire selected subtitle track" target:self action:@selector(toggleSelectedForced:)] retain];
+    _forced.enabled=NO; [_view addSubview:_forced];
+    _trackStatus=[[NSTextField wrappingLabelWithString:@"Select a subtitle track to inspect its forced flags."] retain];
+    _trackStatus.font=[NSFont systemFontOfSize:11]; [_view addSubview:_trackStatus];
+    NSTextField *help=[NSTextField wrappingLabelWithString:@"Save Copy preserves the original without re-encoding. Save subtitle changes before selecting another video."];
     help.frame=NSMakeRect(16,8,_view.bounds.size.width-32,52); help.font=[NSFont systemFontOfSize:11]; help.autoresizingMask=NSViewWidthSizable; [_view addSubview:help];
     // Anchor to the tab edges so the editor fills both small and maximized windows.
     NSButton *selected=_view.subviews[0], *open=_view.subviews[1];
@@ -48,34 +63,98 @@
     [NSLayoutConstraint activateConstraints:@[
         [selected.leadingAnchor constraintEqualToAnchor:_view.leadingAnchor constant:12],
         [selected.topAnchor constraintEqualToAnchor:_view.topAnchor constant:16],
-        [selected.widthAnchor constraintEqualToConstant:145],
+        [selected.widthAnchor constraintEqualToConstant:125],
         [open.leadingAnchor constraintEqualToAnchor:selected.trailingAnchor constant:8],
         [open.centerYAnchor constraintEqualToAnchor:selected.centerYAnchor],
-        [open.widthAnchor constraintEqualToConstant:110],
+        [open.widthAnchor constraintEqualToConstant:95],
         [_save.leadingAnchor constraintEqualToAnchor:open.trailingAnchor constant:8],
         [_save.centerYAnchor constraintEqualToAnchor:selected.centerYAnchor],
-        [_save.widthAnchor constraintEqualToConstant:105],
+        [_save.widthAnchor constraintEqualToConstant:100],
         [_status.leadingAnchor constraintEqualToAnchor:_view.leadingAnchor constant:16],
         [_status.trailingAnchor constraintEqualToAnchor:_view.trailingAnchor constant:-16],
         [_status.topAnchor constraintEqualToAnchor:selected.bottomAnchor constant:12],
         [scroll.topAnchor constraintEqualToAnchor:_status.bottomAnchor constant:12],
         [scroll.leadingAnchor constraintEqualToAnchor:_status.leadingAnchor],
         [scroll.trailingAnchor constraintEqualToAnchor:_status.trailingAnchor],
-        [scroll.bottomAnchor constraintEqualToAnchor:help.topAnchor constant:-12],
+        [scroll.bottomAnchor constraintEqualToAnchor:_forced.topAnchor constant:-12],
+        [_forced.leadingAnchor constraintEqualToAnchor:_status.leadingAnchor],
+        [_forced.trailingAnchor constraintLessThanOrEqualToAnchor:_status.trailingAnchor],
+        [_trackStatus.leadingAnchor constraintEqualToAnchor:_status.leadingAnchor],
+        [_trackStatus.trailingAnchor constraintEqualToAnchor:_status.trailingAnchor],
+        [_trackStatus.topAnchor constraintEqualToAnchor:_forced.bottomAnchor constant:6],
+        [_trackStatus.bottomAnchor constraintEqualToAnchor:help.topAnchor constant:-12],
         [help.leadingAnchor constraintEqualToAnchor:_status.leadingAnchor],
         [help.trailingAnchor constraintEqualToAnchor:_status.trailingAnchor],
         [help.bottomAnchor constraintEqualToAnchor:_view.bottomAnchor constant:-12]
     ]];
     tab.view=_view; [tabs addTabViewItem:tab];
+    [_files addObserver:self forKeyPath:@"selectedObjects" options:NSKeyValueObservingOptionInitial context:MZSubtitleSelectionContext];
     return self;
 }
+- (void)updateSaveButton { _save.enabled=!_saving && _file.editableTrackCount>0; }
+- (void)clearFile {
+    [_file release]; _file=nil; [_table reloadData]; [self updateSaveButton]; [self updateSelectedTrack];
+}
+- (MZSubtitleTrack *)selectedTrack {
+    NSInteger row=_table.selectedRow;
+    return row>=0 && (NSUInteger)row<_file.tracks.count ? _file.tracks[row] : nil;
+}
+- (void)updateSelectedTrack {
+    MZSubtitleTrack *track=[self selectedTrack];
+    _forced.enabled=track.editable;
+    _forced.state=track.editable && track.forced ? NSControlStateValueOn : NSControlStateValueOff;
+    if(!track) _trackStatus.stringValue=@"Select a subtitle track to inspect its forced flags.";
+    else if(!track.editable) _trackStatus.stringValue=track.unsupportedReason;
+    else _trackStatus.stringValue=[NSString stringWithFormat:@"Some Forced Flag on disk: %@. Clearing forced leaves individual forced-caption markers unchanged.",track.hasForcedSamples ? @"Set" : @"Not set"];
+}
+- (void)toggleSelectedForced:(NSButton *)sender {
+    MZSubtitleTrack *track=[self selectedTrack];
+    if(!track.editable) return;
+    track.forced=sender.state==NSControlStateValueOn;
+    [_table reloadData]; [self updateSelectedTrack];
+}
+- (void)tableViewSelectionDidChange:(NSNotification *)notification {
+    if(notification.object==_table) [self updateSelectedTrack];
+}
+- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
+    if(context==MZSubtitleSelectionContext) {
+        NSArray *selected=[_files selectedObjects];
+        if(selected.count==1) {
+            NSString *path=[selected.firstObject loadedFileName];
+            if(path.length) {
+                NSURL *url=[NSURL fileURLWithPath:path];
+                if(![_file.url isEqual:url]) [self loadURL:url];
+                return;
+            }
+        }
+        ++_loadGeneration; [self clearFile];
+        _status.stringValue=selected.count>1 ? @"Select one video to inspect its subtitles, or use Open File…." : @"Select a video to inspect its embedded subtitles, or use Open File….";
+    } else [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
+}
 - (void)loadURL:(NSURL *)url {
-    NSError *error=nil;
-    MZSubtitleFile *file=[[MZSubtitleFile alloc] initWithURL:url error:&error];
-    if(!file) { [NSApp presentError:error]; return; }
-    [_file release]; _file=file; [_table reloadData]; _save.enabled=_file.tracks.count>0;
-    _status.stringValue=[NSString stringWithFormat:@"%@ — %lu editable timed-text track(s).%@",url.lastPathComponent,(unsigned long)_file.tracks.count,
-        _file.tracks.count ? @"" : @" No supported tx3g subtitles found."];
+    NSUInteger generation=++_loadGeneration;
+    [self clearFile];
+    _status.stringValue=[NSString stringWithFormat:@"%@ — Loading embedded subtitles…",url.lastPathComponent];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
+      @autoreleasepool {
+        NSError *error=nil;
+        MZSubtitleFile *file=[[MZSubtitleFile alloc] initWithURL:url error:&error];
+        [error retain];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            // A slower earlier selection must never replace the current video.
+            if(generation==_loadGeneration) {
+                [_file release]; _file=[file retain]; [_table reloadData]; [self updateSaveButton];
+                if(file.tracks.count) [_table selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
+                [self updateSelectedTrack];
+                if(file) _status.stringValue=[NSString stringWithFormat:@"%@ — %lu subtitle track(s): %lu editable, %lu unsupported.%@",url.lastPathComponent,
+                    (unsigned long)file.tracks.count,(unsigned long)file.editableTrackCount,
+                    (unsigned long)(file.tracks.count-file.editableTrackCount),file.tracks.count ? @"" : @" No embedded subtitles found."];
+                else _status.stringValue=[NSString stringWithFormat:@"%@ — %@",url.lastPathComponent,error.localizedDescription ?: @"Could not read subtitles."];
+            }
+            [file release]; [error release];
+        });
+      }
+    });
 }
 - (void)openFile:(id)sender {
     NSOpenPanel *panel=[NSOpenPanel openPanel]; panel.allowedFileTypes=@[@"mp4",@"m4v",@"mov"]; panel.allowsMultipleSelection=NO;
@@ -83,11 +162,15 @@
 }
 - (void)useSelected:(id)sender {
     NSArray *selected=[_files selectedObjects];
-    if(selected.count!=1) { _status.stringValue=@"Select exactly one file in the file list, or use Open File…."; return; }
+    if(selected.count!=1) {
+        ++_loadGeneration; [self clearFile];
+        _status.stringValue=@"Select exactly one file in the file list, or use Open File…."; return;
+    }
     MetaEdits *edit=selected.firstObject;
     [self loadURL:[NSURL fileURLWithPath:[edit loadedFileName]]];
 }
 - (void)saveCopy:(id)sender {
+    if(_saving || !_file.editableTrackCount) return;
     NSSavePanel *panel=[NSSavePanel savePanel]; panel.allowedFileTypes=@[_file.url.pathExtension];
     panel.nameFieldStringValue=[NSString stringWithFormat:@"%@-subtitles.%@",[_file.url.lastPathComponent stringByDeletingPathExtension],_file.url.pathExtension];
     if([panel runModal]!=NSModalResponseOK) return;
@@ -98,18 +181,21 @@
     if(snapshot.tracks.count!=_file.tracks.count) { [snapshot release]; _status.stringValue=@"The source changed. Reload it before saving."; return; }
     for(NSUInteger i=0;i<snapshot.tracks.count;i++) {
         MZSubtitleTrack *before=_file.tracks[i], *after=snapshot.tracks[i];
-        if(before.trackID!=after.trackID) { [snapshot release]; _status.stringValue=@"The source changed. Reload it before saving."; return; }
-        after.forced=before.forced;
+        if(before.trackID!=after.trackID || before.editable!=after.editable || ![before.format isEqual:after.format]) {
+            [snapshot release]; _status.stringValue=@"The source changed. Reload it before saving."; return;
+        }
+        if(after.editable) after.forced=before.forced;
     }
-    NSURL *destination=[panel.URL copy]; _save.enabled=NO; _status.stringValue=@"Saving subtitle copy…";
+    MZSubtitleFile *source=[_file retain];
+    NSURL *destination=[panel.URL copy]; _saving=YES; [self updateSaveButton]; _status.stringValue=@"Saving subtitle copy…";
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
         NSError *failure=nil; BOOL ok=[snapshot saveCopyToURL:destination error:&failure];
         [failure retain];
         dispatch_async(dispatch_get_main_queue(), ^{
-            _save.enabled=_file.tracks.count>0;
-            if(ok) _status.stringValue=[NSString stringWithFormat:@"Saved %@. Original file preserved.",destination.lastPathComponent];
-            else [NSApp presentError:failure];
-            [failure release]; [snapshot release]; [destination release];
+            _saving=NO; [self updateSaveButton];
+            if(ok && _file==source) _status.stringValue=[NSString stringWithFormat:@"Saved %@. Original file preserved.",destination.lastPathComponent];
+            else if(!ok) [NSApp presentError:failure];
+            [source release]; [failure release]; [snapshot release]; [destination release];
         });
     });
 }
@@ -118,11 +204,30 @@
     MZSubtitleTrack *track=_file.tracks[row];
     if([column.identifier isEqual:@"track"]) return @(track.trackID);
     if([column.identifier isEqual:@"language"]) return track.language;
-    if([column.identifier isEqual:@"forced"]) return @(track.forced);
+    if([column.identifier isEqual:@"name"]) return track.name.length ? track.name : @"Unnamed subtitle track";
+    if([column.identifier isEqual:@"format"]) return track.format;
+    if([column.identifier isEqual:@"support"]) return track.editable ? @"Editable" : track.unsupportedReason;
+    if([column.identifier isEqual:@"forced"]) return @(track.editable && track.forced);
+    if(!track.editable) return @"Unavailable";
     return track.hasForcedSamples ? @"Set" : @"Not set";
 }
 - (void)tableView:(NSTableView *)tableView setObjectValue:(id)value forTableColumn:(NSTableColumn *)column row:(NSInteger)row {
-    if([column.identifier isEqual:@"forced"]) ((MZSubtitleTrack *)_file.tracks[row]).forced=[value boolValue];
+    MZSubtitleTrack *track=_file.tracks[row];
+    if(track.editable && [column.identifier isEqual:@"forced"]) track.forced=[value boolValue];
+    [self updateSelectedTrack];
 }
-- (void)dealloc { [_files release]; [_file release]; [_table release]; [_status release]; [_save release]; [_view release]; [super dealloc]; }
+- (BOOL)tableView:(NSTableView *)tableView shouldEditTableColumn:(NSTableColumn *)column row:(NSInteger)row {
+    return [column.identifier isEqual:@"forced"] && ((MZSubtitleTrack *)_file.tracks[row]).editable;
+}
+- (void)tableView:(NSTableView *)tableView willDisplayCell:(id)cell forTableColumn:(NSTableColumn *)column row:(NSInteger)row {
+    if([column.identifier isEqual:@"forced"]) [cell setEnabled:((MZSubtitleTrack *)_file.tracks[row]).editable];
+}
+- (NSString *)tableView:(NSTableView *)tableView toolTipForCell:(NSCell *)cell rect:(NSRectPointer)rect tableColumn:(NSTableColumn *)column row:(NSInteger)row mouseLocation:(NSPoint)point {
+    MZSubtitleTrack *track=_file.tracks[row];
+    return track.editable ? track.name : track.unsupportedReason;
+}
+- (void)dealloc {
+    [_files removeObserver:self forKeyPath:@"selectedObjects" context:MZSubtitleSelectionContext];
+    [_files release]; [_file release]; [_table release]; [_status release]; [_save release]; [_forced release]; [_trackStatus release]; [_view release]; [super dealloc];
+}
 @end
