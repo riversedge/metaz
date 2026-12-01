@@ -61,4 +61,9 @@ if [[ -d build/Release/MetaZKit.framework ]]; then
         Plugins/TheTVDB3/src/{JSON,Token,Search,Plugin}.swift Tests/TVDBTests.swift \
         -o build/tests/tvdb
     DYLD_FRAMEWORK_PATH="$PWD/build/Release" build/tests/tvdb
+    xcrun swiftc -swift-version 5 -parse-as-library -module-cache-path build/tests/ModuleCache -F build/Release -framework MetaZKit \
+        -Xlinker -rpath -Xlinker "$PWD/build/Release" \
+        Plugins/TheMovieDbNG/src/{JSON,Configuration,MovieSearch,TVSearch,Plugin}.swift Tests/TMDBTests.swift \
+        -o build/tests/tmdb
+    DYLD_FRAMEWORK_PATH="$PWD/build/Release" build/tests/tmdb
 fi

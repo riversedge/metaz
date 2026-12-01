@@ -17,6 +17,9 @@ and years ahead of alternatives. Whole-season results remain available. Clicking
 **Src** groups by provider; matches stay ranked within each provider in either
 direction. TheTVDB content ratings use episode certificates when available and
 otherwise the series certificate, preferring supported US ratings such as TV-PG.
+TMDB also prefers supported US TV certificates and matches ratings by country:
+a US `14` maps to `TV-14`, while a Brazilian `14` does not select a US or Canadian
+rating. Supported fallback certificates retain their country's rating system.
 
 ## Build and run locally
 
