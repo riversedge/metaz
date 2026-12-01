@@ -10,11 +10,49 @@
 #import "MZMetaSearcher.h"
 #import "FakeSearchResult.h"
 #import "SearchMeta.h"
+#import "UndoTableView.h"
+
+static NSString *MZResultProviderName(id result) {
+    if(![result respondsToSelector:@selector(owner)]) return @"File metadata";
+    MZPlugin *provider=[result owner];
+    id name=[[provider bundle] objectForInfoDictionaryKey:@"MZProviderAttributionName"];
+    if(![name isKindOfClass:[NSString class]] || ![name length]) name=[provider label];
+    return [name isKindOfClass:[NSString class]] && [name length] ? name : @"Unknown provider";
+}
+static NSURL *MZResultProviderWebsite(id result) {
+    if(![result respondsToSelector:@selector(owner)]) return nil;
+    MZPlugin *provider=[result owner];
+    id value=[[provider bundle] objectForInfoDictionaryKey:@"MZProviderWebsite"];
+    if(![value isKindOfClass:[NSString class]]) return nil;
+    NSURL *url=[NSURL URLWithString:value];
+    return url.host.length && ([@"https" isEqual:url.scheme.lowercaseString] || [@"http" isEqual:url.scheme.lowercaseString]) ? url : nil;
+}
+
+// Keep source links on the result that supplied the metadata, including unselected rows.
+@interface MZSearchResultsTableView : UndoTableView
+@property(nonatomic, assign) NSArrayController *sourceController;
+@end
+@implementation MZSearchResultsTableView
+- (void)mouseDown:(NSEvent *)event {
+    NSPoint point=[self convertPoint:event.locationInWindow fromView:nil];
+    NSInteger row=[self rowAtPoint:point], column=[self columnAtPoint:point];
+    NSArray *results=self.sourceController.arrangedObjects;
+    if(row>=0 && (NSUInteger)row<results.count && column>=0 &&
+       [((NSTableColumn *)self.tableColumns[column]).identifier isEqual:@"src"]) {
+        NSURL *url=MZResultProviderWebsite(results[row]);
+        if(url) {
+            [self selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)row] byExtendingSelection:NO];
+            [[NSWorkspace sharedWorkspace] openURL:url]; return;
+        }
+    }
+    [super mouseDown:event];
+}
+@end
 
 @interface SearchController ()
 - (void)updateSearchMenu;
 - (void)doSearch:(BOOL)force;
-- (void)installProviderAttribution;
+- (void)configureSourceLinks;
 @end
 
 
@@ -113,37 +151,26 @@
     }
     else {
         [self updateSearchMenu];
-        [self installProviderAttribution];
+        [self configureSourceLinks];
     }
 }
 
-- (void)installProviderAttribution
+- (void)configureSourceLinks
 {
     NSView *content=[(NSBox *)[self view] contentView];
-    if([content viewWithTag:0x4D5A41]) return;
-    // Retain the per-result Src logos and website menus; add an explicit direct credit.
     for(NSView *child in [content subviews]) {
         if([child isKindOfClass:[NSScrollView class]]) {
-            NSRect frame=child.frame;
-            frame.origin.y+=42; frame.size.height-=42;
-            child.frame=frame;
+            MZSearchResultsTableView *table=(MZSearchResultsTableView *)[(NSScrollView *)child documentView];
+            table.sourceController=arrayController; table.delegate=self;
         }
     }
-    NSString *text=@"Metadata provided by\nTheTVDB and TMDB";
-    NSMutableAttributedString *credit=[[[NSMutableAttributedString alloc] initWithString:text
-        attributes:@{NSFontAttributeName:[NSFont systemFontOfSize:11],
-                     NSForegroundColorAttributeName:[NSColor secondaryLabelColor]}] autorelease];
-    [credit addAttribute:NSLinkAttributeName value:[NSURL URLWithString:@"https://thetvdb.com/"]
-        range:[text rangeOfString:@"TheTVDB"]];
-    [credit addAttribute:NSLinkAttributeName value:[NSURL URLWithString:@"https://www.themoviedb.org/"]
-        range:[text rangeOfString:@"TMDB"]];
-    NSTextField *label=[NSTextField wrappingLabelWithString:@""];
-    label.tag=0x4D5A41; label.selectable=YES; label.allowsEditingTextAttributes=YES;
-    label.attributedStringValue=credit;
-    label.frame=NSMakeRect(18,10,content.bounds.size.width-36,36);
-    label.autoresizingMask=NSViewWidthSizable|NSViewMaxYMargin;
-    label.toolTip=@"Visit the metadata providers' websites. TheTVDB and TMDB are separate services.";
-    [content addSubview:label];
+}
+
+- (NSString *)tableView:(NSTableView *)table toolTipForCell:(NSCell *)cell rect:(NSRectPointer)rect tableColumn:(NSTableColumn *)column row:(NSInteger)row mouseLocation:(NSPoint)point {
+    NSArray *results=arrayController.arrangedObjects;
+    if(row<0 || (NSUInteger)row>=results.count || ![column.identifier isEqual:@"src"]) return nil;
+    id result=results[row]; NSURL *url=MZResultProviderWebsite(result);
+    return url ? [NSString stringWithFormat:@"%@ — click to visit %@",MZResultProviderName(result),url.absoluteString] : MZResultProviderName(result);
 }
 
 - (NSString *)nibName

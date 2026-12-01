@@ -160,7 +160,14 @@ An unconfigured build leaves TheTVDB unavailable and keeps TMDB available. The o
 embedded TVDB v3 key is not used. Provider data/artwork are supplied by
 [TheTVDB](https://thetvdb.com/) and [TMDB](https://www.themoviedb.org/); their key
 permissions, usage terms, and availability apply. Search results retain their provider
-logos and display direct attribution links beneath the results. **About MetaZ** also
+logos, tooltips, and per-result pop-up menus; clicking a provider's source icon
+opens its website when configured. Detailed credits live in **Preferences →
+Plug-ins**: select a plug-in to see its information, attribution, website, and any
+custom settings. There is no results footer. Plug-in bundles may supply
+`MZProviderAttributionName`, `MZProviderWebsite`, `MZProviderAttributionText`, and
+`MZProviderAttributionLogo` for their own credits. Otherwise their normal label
+and available bundle information are shown.
+**About MetaZ** also
 includes TheTVDB's linked credit and TMDB's approved logo and non-endorsement notice.
 
 ## Fix forced subtitles

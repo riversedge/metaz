@@ -7,10 +7,11 @@
 //
 
 #import <Cocoa/Cocoa.h>
+#import <MetaZKit/MZPluginController.h>
 #import "FilesArrayController.h"
 #import "SearchProfile.h"
 
-@interface SearchController : NSViewController <NSUserInterfaceValidations,MZPluginControllerDelegate>
+@interface SearchController : NSViewController <NSUserInterfaceValidations,MZPluginControllerDelegate,NSTableViewDelegate>
 {
     FilesArrayController* filesController;
     NSArrayController* arrayController;
