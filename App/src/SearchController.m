@@ -28,6 +28,18 @@ static NSURL *MZResultProviderWebsite(id result) {
     return url.host.length && ([@"https" isEqual:url.scheme.lowercaseString] || [@"http" isEqual:url.scheme.lowercaseString]) ? url : nil;
 }
 
+@interface MZProviderSortDescriptor : NSSortDescriptor @end
+@implementation MZProviderSortDescriptor
+- (NSComparisonResult)compareObject:(id)first toObject:(id)second {
+    NSComparisonResult order=[MZResultProviderName(first) localizedStandardCompare:MZResultProviderName(second)];
+    if(order==NSOrderedSame) return [[MZMetaSearcher sharedSearcher] compareResult:first toResult:second];
+    return self.ascending ? order : -order;
+}
+- (id)reversedSortDescriptor {
+    return [[[MZProviderSortDescriptor alloc] initWithKey:self.key ascending:!self.ascending] autorelease];
+}
+@end
+
 // Keep source links on the result that supplied the metadata, including unselected rows.
 @interface MZSearchResultsTableView : UndoTableView
 @property(nonatomic, assign) NSArrayController *sourceController;
@@ -162,6 +174,9 @@ static NSURL *MZResultProviderWebsite(id result) {
         if([child isKindOfClass:[NSScrollView class]]) {
             MZSearchResultsTableView *table=(MZSearchResultsTableView *)[(NSScrollView *)child documentView];
             table.sourceController=arrayController; table.delegate=self;
+            NSTableColumn *source=[table tableColumnWithIdentifier:@"src"];
+            source.headerToolTip=NSLocalizedString(@"Sort by metadata provider; click again to reverse the order.", @"Source column header help");
+            source.sortDescriptorPrototype=[[[MZProviderSortDescriptor alloc] initWithKey:@"self" ascending:YES] autorelease];
         }
     }
 }

@@ -105,7 +105,9 @@
 {
     MZWriteQueue* q = [MZWriteQueue sharedQueue];
     self.writing = 0;
-    [self triggerChangeNotification:100-self.percent];
+    int remaining=100-self.percent;
+    self.percent=100;
+    [self triggerChangeNotification:remaining];
     [q willChangeValueForKey:@"completedItems"];
     self.hasRun = YES;
     if(self.completed)
@@ -121,7 +123,7 @@
 writeStartedForEdits:(MetaEdits *)edits
 {
     self.status = [NSString stringWithFormat:
-        NSLocalizedString(@"Completed writing %d%%", @"Write queue status text"),
+        NSLocalizedString(@"Writing metadata: %d%%", @"Write queue status text"),
         0];
 }
 
@@ -197,7 +199,7 @@ writeStartedForEdits:(MetaEdits *)edits
     int diff = newPercent-percent;
     self.percent = newPercent;
     self.status = [NSString stringWithFormat:
-        NSLocalizedString(@"Completed writing %d%%", @"Write queue status text"),
+        NSLocalizedString(@"Writing metadata: %d%%", @"Write queue status text"),
         newPercent];
     [self triggerChangeNotification:diff];
     //[self didChangeValueForKey:@"percent"];

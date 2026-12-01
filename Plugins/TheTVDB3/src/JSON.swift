@@ -7,8 +7,19 @@ struct DataJSON<T: Decodable>: Decodable {
 }
 struct LinksJSON: Decodable { let next: String? }
 struct LoginJSON: Decodable { let token: String }
-struct SearchResultJSON: Decodable { let tvdb_id: String }
+struct SearchResultJSON: Decodable {
+    let tvdb_id: String
+    let name: String?
+    let aliases: [String]?
+    let translations: [String: String]?
+    let year: String?
+}
 struct NameJSON: Decodable { let name: String? }
+struct ContentRatingJSON: Decodable {
+    let name: String?
+    let country: String?
+    let contentType: String?
+}
 struct RemoteIDJSON: Decodable { let id: String?; let sourceName: String? }
 struct CharacterJSON: Decodable {
     let peopleType: String?
@@ -36,7 +47,7 @@ struct SeriesJSON: Decodable {
     let genres: [NameJSON]?
     let characters: [CharacterJSON]?
     let remoteIds: [RemoteIDJSON]?
-    let contentRatings: [NameJSON]?
+    let contentRatings: [ContentRatingJSON]?
     let artworks: [ArtworkJSON]?
     let seasons: [SeasonJSON]?
 }
@@ -51,4 +62,5 @@ struct EpisodeJSON: Decodable {
     let productionCode: String?
     let remoteIds: [RemoteIDJSON]?
     let characters: [CharacterJSON]?
+    let contentRatings: [ContentRatingJSON]?
 }

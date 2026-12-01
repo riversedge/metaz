@@ -16,7 +16,8 @@ private func summary(_ error: Error) -> String {
 private final class LiveRecorder: SearchProviderDelegate {
     var results = [[String: Any]]()
     var errors = [Error]()
-    func reportSearch(results: [[String: Any]]) { self.results += results }
+    var onResults: (() -> Void)?
+    func reportSearch(results: [[String: Any]]) { self.results += results; if !results.isEmpty { onResults?() } }
     func reportSearch(error: Error) { errors.append(error) }
     func searchFinished() {}
 }
@@ -84,6 +85,19 @@ private final class LiveSearch: Search {
                     }
                     print("PASS: \(show) S01E01 — \(expectedTitle); episode number, description, date, and downloadable artwork.")
                 }
+                let recorder = LiveRecorder()
+                let timeless = Search(show: "Timeless", delegate: recorder, season: 1, episode: 5, year: 2016)
+                recorder.onResults = { timeless.cancel() } // Stop after the first series actually returns an episode.
+                do { try timeless.do_search() } catch SearchError.Canceled {}
+                guard recorder.errors.isEmpty,
+                      let first = recorder.results.first,
+                      first[Plugin.TVDBSeriesIdTagIdent] as? Int64 == 311713,
+                      first[MZTitleTagIdent] as? String == "The Alamo",
+                      first[MZRatingTagIdent] as? NSNumber == MZTag.lookup(withIdentifier: MZRatingTagIdent)?.object(from: "TV-PG") as? NSNumber else {
+                    throw NSError(domain: "MetaZ.LiveTest", code: 5)
+                }
+                recorder.onResults = nil
+                print("PASS: Timeless (2016) precedes the 2005 sports series; The Alamo has TV-PG content rating.")
                 DispatchQueue.main.async { passed = true; finished = true }
             } catch {
                 fputs("FAIL: \(summary(error))\n", stderr)

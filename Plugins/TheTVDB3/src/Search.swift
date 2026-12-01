@@ -6,9 +6,10 @@ import MetaZKit
     let tvShow: String
     let season: Int?
     let episode: Int?
+    let year: Int?
 
-    public init(show: String, delegate: SearchProviderDelegate, season: Int? = nil, episode: Int? = nil) {
-        tvShow = show; self.season = season; self.episode = episode
+    public init(show: String, delegate: SearchProviderDelegate, season: Int? = nil, episode: Int? = nil, year: Int? = nil) {
+        tvShow = show; self.season = season; self.episode = episode; self.year = year
         super.init(delegate: delegate)
     }
 
@@ -48,6 +49,70 @@ import MetaZKit
             .compactMap { $0.personName }.joined(separator: ", ")
     }
 
+    static func matchName(_ value: String) -> String {
+        let base = value.replacingOccurrences(of: #"\s*\([12][0-9]{3}\)\s*$"#, with: "", options: .regularExpression)
+        return base.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+            .components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
+    static func orderedMatches(_ matches: [SearchResultJSON], show: String, year: Int? = nil) -> [SearchResultJSON] {
+        let query = matchName(show)
+        func rank(_ match: SearchResultJSON) -> Int {
+            guard !query.isEmpty else { return 0 }
+            let names = ([match.name].compactMap { $0 } + (match.aliases ?? []) + Array((match.translations ?? [:]).values)).map(matchName)
+            var rank = names.contains(query) ? 10000 : (names.contains(where: { $0.contains(query) }) ? 5000 : 0)
+            if let year = year, let aired = match.year.flatMap(Int.init), aired <= year {
+                // Episode dates can be later than a show's first season.
+                rank += max(0, 1000 - (year - aired))
+            }
+            return rank
+        }
+        return matches.enumerated().sorted {
+            let a = rank($0.element), b = rank($1.element)
+            return a == b ? $0.offset < $1.offset : a > b
+        }.map { $0.element }
+    }
+
+    static func contentRating(_ ratings: [ContentRatingJSON]?) -> NSNumber? {
+        // MetaZ's rating menu uses country-qualified names for non-US systems.
+        // Prefer US television certificates, then another supported certificate.
+        let ordered = (ratings ?? []).enumerated().sorted {
+            func priority(_ value: ContentRatingJSON) -> Int {
+                let us = ["usa", "us"].contains(value.country?.lowercased() ?? "")
+                return (us ? 2 : 0) + (value.name?.hasPrefix("TV-") == true ? 1 : 0)
+            }
+            let a = priority($0.element), b = priority($1.element)
+            return a == b ? $0.offset < $1.offset : a > b
+        }
+        guard let tag = MZTag.lookup(withIdentifier: MZRatingTagIdent) else { return nil }
+        for item in ordered {
+            guard let name = item.element.name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { continue }
+            let country = item.element.country?.lowercased() ?? ""
+            let suffix = ["gbr": "UK", "gb": "UK", "deu": "DE", "de": "DE", "irl": "IE", "ie": "IE", "can": "CA", "ca": "CA", "aus": "AU", "au": "AU", "nzl": "NZ", "nz": "NZ"][country]
+            var candidates = [String]()
+            if let suffix = suffix {
+                if item.element.contentType?.lowercased() != "movie" { candidates.append("\(name) (\(suffix)-TV)") }
+                candidates.append("\(name) (\(suffix))")
+                if suffix == "DE" {
+                    let age = name.components(separatedBy: CharacterSet.decimalDigits.inverted).joined()
+                    if ["0", "6", "12", "16", "18"].contains(age) { candidates.append("FSK-\(age)") }
+                }
+                let unique = ["UK": ["U", "Uc", "12A"], "IE": ["16", "GA", "Ch", "YA", "PS"],
+                    "CA": ["14", "C8", "14+", "18+"], "AU": ["P", "MA 15+", "R 18+", "AV 15+"],
+                    "NZ": ["R13", "R15", "R16", "R18", "PGR", "AD"]]
+                if unique[suffix]?.contains(name) == true { candidates.append(name) }
+            }
+            // Avoid interpreting a Canadian/Australian PG as a US certificate.
+            if country.isEmpty || ["usa", "us"].contains(country) || name.hasPrefix("TV-") || name.hasPrefix("FSK") {
+                candidates.append(name)
+            }
+            for candidate in candidates {
+                if let number = tag.object(from: candidate) as? NSNumber, number.intValue != MZNoRating.rawValue { return number }
+            }
+        }
+        return nil
+    }
+
     private func dvdNumbers(_ id: Int64) throws -> [Int64: (Int, Int)] {
         var numbers = [Int64: (Int, Int)]()
         var next: URL? = Search.url("/series/\(id)/episodes/dvd", query: [URLQueryItem(name: "page", value: "0")])
@@ -67,7 +132,7 @@ import MetaZKit
         let url = Search.url("/search", query: [URLQueryItem(name: "query", value: tvShow),
             URLQueryItem(name: "type", value: "series"), URLQueryItem(name: "limit", value: "20")])
         guard let matches = try request(url, type: DataJSON<[SearchResultJSON]>.self) else { return }
-        for match in matches.data {
+        for match in Search.orderedMatches(matches.data, show: tvShow, year: year) {
             guard !isCanceled else { throw SearchError.Canceled }
             guard let id = Int64(match.tvdb_id) else { continue }
             do {
@@ -80,9 +145,7 @@ import MetaZKit
                 values.setNormalized(value: info.originalNetwork?.name, forKey: MZTVNetworkTagIdent)
                 values.setNormalized(value: info.genres?.compactMap { $0.name }.joined(separator: ", "), forKey: MZGenreTagIdent)
                 values.setNormalized(value: people(info.characters, type: "actor"), forKey: MZActorsTagIdent)
-                if let rating = info.contentRatings?.compactMap({ $0.name }).first,
-                   let number = MZTag.lookup(withIdentifier: MZRatingTagIdent)?.object(from: rating) as? NSNumber,
-                   number.intValue != MZNoRating.rawValue { values[MZRatingTagIdent] = number }
+                if let rating = Search.contentRating(info.contentRatings) { values[MZRatingTagIdent] = rating }
                 let posters = (info.artworks ?? []).filter { $0.type == 2 }
                     .sorted { ($0.score ?? 0) > ($1.score ?? 0) }.compactMap { image($0.image) }
                 let fallback = posters.isEmpty ? [image(info.image)].compactMap { $0 } : posters
@@ -106,6 +169,7 @@ import MetaZKit
                                 type: DataJSON<EpisodeJSON>.self)?.data,
                               let title = summary.name ?? detail.name, !title.normalize().isEmpty else { continue }
                         var result = values
+                        if let rating = Search.contentRating(detail.contentRatings) { result[MZRatingTagIdent] = rating }
                         result[Plugin.TVDBEpisodeIdTagIdent] = detail.id
                         result[MZTitleTagIdent] = title
                         result[MZTVSeasonTagIdent] = summary.seasonNumber

@@ -5,6 +5,19 @@ filename changes, batch writing, presets, and AppleScript integrations. Version
 **1.1.0** starts the modernized 1.1 release series, with native Apple Silicon and
 Intel support. Requires **macOS 12 Monterey or later**.
 
+For TV metadata, edit **Show** and **Season** on the **Video** tab. With **Use
+iTunes Standard for TV** enabled in Preferences, changing either fills **Artist
+(Show)**, **Album**, and **Album Artist** automatically. Those fields also allow
+direct edits on the **Info** tab. Episode-specific fields such as Title and
+Episode ID require selecting one file when the selected files have different
+values; shared fields such as Show can be edited across a whole season.
+
+Search results put matching show names, season/episode numbers, episode titles,
+and years ahead of alternatives. Whole-season results remain available. Clicking
+**Src** groups by provider; matches stay ranked within each provider in either
+direction. TheTVDB content ratings use episode certificates when available and
+otherwise the series certificate, preferring supported US ratings such as TV-PG.
+
 ## Build and run locally
 
 Install full [Xcode](https://developer.apple.com/xcode/) and open it once to install
