@@ -6,7 +6,7 @@ Tests/ProviderConfigTests.sh
 xcrun clang -fno-objc-arc -fblocks -framework Foundation -I App/src \
     App/src/MZSubtitleFile.m Tests/SubtitleTests.m -o build/tests/subtitles
 xcrun clang -fno-objc-arc -fblocks -framework Foundation -I App/src \
-    App/src/MZSubtitleFile.m Tests/SubtitlePairingTests.m -o build/tests/subtitle-pairing
+    -framework AVFoundation -Wno-deprecated-declarations App/src/MZSubtitleFile.m Tests/SubtitlePairingTests.m -o build/tests/subtitle-pairing
 build/tests/subtitle-pairing
 if command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null; then
     work=$(mktemp -d "$PWD/build/tests/media.XXXXXX")
@@ -23,8 +23,9 @@ if command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null; then
     echo 'Real MP4 packet hashes and timestamps are unchanged.'
     for layout in front end; do
         movflags=0; if [[ "$layout" == front ]]; then movflags=+faststart; fi
-        ffmpeg -v error -f lavfi -i color=c=black:s=64x64:d=2 -i "$work/subtitles.srt" -i "$work/subtitles.srt" \
-            -map 0:v -map 1:s -map 2:s -c:v libx264 -c:s mov_text \
+        ffmpeg -v error -f lavfi -i color=c=black:s=64x64:d=2 -i "$work/subtitles.srt" -i "$work/subtitles.srt" -f lavfi -i sine=duration=2 \
+            -map 0:v -map 3:a -map 3:a -map 1:s -map 2:s -c:v libx264 -c:a aac -c:s mov_text \
+            -metadata:s:a:0 language=eng -metadata:s:a:1 language=fra \
             -metadata:s:s:0 language=eng -metadata:s:s:1 language=eng \
             -movflags "$movflags" "$work/pair-$layout.mp4"
         build/tests/subtitle-pairing "$work/pair-$layout.mp4"
@@ -53,9 +54,15 @@ if [[ -d build/Release/MetaZKit.framework ]]; then
         -o build/tests/meta-loader
     DYLD_FRAMEWORK_PATH="$PWD/build/Release" build/tests/meta-loader
     xcrun clang -fno-objc-arc -fblocks -framework Cocoa -I App/src -F build/Release \
-        App/src/MZSubtitleFile.m App/src/MZSubtitleEditor.m Tests/SubtitleEditorTests.m \
+        -framework MetaZKit App/src/MZSubtitleEditor.m Tests/SubtitleEditorTests.m \
         -o build/tests/subtitle-editor
-    build/tests/subtitle-editor
+    DYLD_FRAMEWORK_PATH="$PWD/build/Release" build/tests/subtitle-editor
+    if [[ -n "${work:-}" && -d build/Release/MetaZ.app ]]; then
+        xcrun clang -fno-objc-arc -fblocks -Wno-deprecated-declarations -framework Cocoa -framework AVFoundation -framework MetaZKit \
+            -I App/src -F build/Release App/src/{MZSubtitleEditor,MZWriteQueue,MZWriteQueueStatus,NSUserDefaults+KeyPath}.m \
+            Tests/SubtitleQueueTests.m -o build/tests/subtitle-queue
+        DYLD_FRAMEWORK_PATH="$PWD/build/Release" build/tests/subtitle-queue "$work/pair-front.mp4" "$work/write-queue"
+    fi
     xcrun swiftc -swift-version 5 -parse-as-library -module-cache-path build/tests/ModuleCache -F build/Release -framework MetaZKit \
         -Xlinker -rpath -Xlinker "$PWD/build/Release" \
         Plugins/TheTVDB3/src/{JSON,Token,Search,Plugin}.swift Tests/TVDBTests.swift \

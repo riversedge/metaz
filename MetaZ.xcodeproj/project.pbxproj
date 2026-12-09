@@ -277,6 +277,7 @@
 		8D11072F0486CEB800E47090 /* Cocoa.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1058C7A1FEA54F0111CA2CBB /* Cocoa.framework */; };
 		912B697AB702D4286C5B4189 /* MZUpdater.m in Sources */ = {isa = PBXBuildFile; fileRef = 03271E3B4468CCB9DFF75061 /* MZUpdater.m */; };
 		D35A435769B9E943140AA120 /* MZSubtitleEditor.m in Sources */ = {isa = PBXBuildFile; fileRef = 407296A5211B1260828E9E41 /* MZSubtitleEditor.m */; };
+		6D0C1732E453CF2148234612 /* MZSubtitleFile.h in Headers */ = {isa = PBXBuildFile; fileRef = B647833C7E43F189E3D24D51 /* MZSubtitleFile.h */; settings = {ATTRIBUTES = (Public, ); }; };
 		DF6A7E6716E5E9F0A957B152 /* MZSubtitleFile.m in Sources */ = {isa = PBXBuildFile; fileRef = 99FEAC18081435037CD30673 /* MZSubtitleFile.m */; };
 /* End PBXBuildFile section */
 
@@ -1722,6 +1723,7 @@
 				1BEA6FA3106EFC3F004B1A7F /* MZMethodData.h in Headers */,
 				1BEA6FA5106EFC3F004B1A7F /* MZDataProviderPlugin.h in Headers */,
 				1BEA6FA6106EFC3F004B1A7F /* MZDynamicObject.h in Headers */,
+				6D0C1732E453CF2148234612 /* MZSubtitleFile.h in Headers */,
 				1BEA6FAA106EFC3F004B1A7F /* MZTag.h in Headers */,
 				1BEA6FAC106EFC3F004B1A7F /* MetaZKit.h in Headers */,
 				1BEA6FAD106EFC3F004B1A7F /* MZPlugin.h in Headers */,
@@ -2278,6 +2280,7 @@
 				1B3185881841E167001EDE79 /* NSData+MZCleanUTF8.m in Sources */,
 				1B0F08A81F632A2D00032E83 /* GTMNSString+URLArguments.m in Sources */,
 				1B7FF3E024047DE5001457CE /* URLSession-dataSync.swift in Sources */,
+				DF6A7E6716E5E9F0A957B152 /* MZSubtitleFile.m in Sources */,
 				1BEA6FAB106EFC3F004B1A7F /* MZTag.m in Sources */,
 				1BEA6FAE106EFC3F004B1A7F /* MZPlugin.m in Sources */,
 				1BEA6FB0106EFC3F004B1A7F /* MZPluginController.m in Sources */,
@@ -2401,7 +2404,6 @@
 				1B26BA8B164B687B00238517 /* MZComboBox.m in Sources */,
 				1B26BAC3164C3BA400238517 /* FilesArrayController.m in Sources */,
 				1B31C310165378CE00853E10 /* PicturesArrayController.m in Sources */,
-				DF6A7E6716E5E9F0A957B152 /* MZSubtitleFile.m in Sources */,
 				D35A435769B9E943140AA120 /* MZSubtitleEditor.m in Sources */,
 				912B697AB702D4286C5B4189 /* MZUpdater.m in Sources */,
 			);

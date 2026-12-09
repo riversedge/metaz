@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 def fetch(url, body=None):
     data = None if body is None else json.dumps(body).encode()
     request = urllib.request.Request(url, data=data, headers={
-        'Content-Type': 'application/json', 'User-Agent': 'MetaZ-dependency-audit/1.1.0'})
+        'Content-Type': 'application/json', 'User-Agent': 'MetaZ-dependency-audit/1.1.1'})
     with urllib.request.urlopen(request, timeout=45) as response:
         return json.load(response)
 

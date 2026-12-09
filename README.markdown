@@ -1,9 +1,9 @@
-# MetaZ 1.1.0
+# MetaZ 1.1.1
 
 MetaZ edits MP4/M4V metadata on macOS: movie and TV tags, artwork, chapters,
 filename changes, batch writing, presets, and AppleScript integrations. Version
-**1.1.0** starts the modernized 1.1 release series, with native Apple Silicon and
-Intel support. Requires **macOS 12 Monterey or later**.
+**1.1.1** saves forced subtitle settings through the main write queue. MetaZ runs
+natively on Apple Silicon and Intel and requires **macOS 12 Monterey or later**.
 
 For TV metadata, edit **Show** and **Season** on the **Video** tab. With **Use
 iTunes Standard for TV** enabled in Preferences, changing either fills **Artist
@@ -45,7 +45,7 @@ needs access to GitHub. Output: `build/Release/MetaZ.app`.
 ./build.sh --arch arm64 --open         # Apple Silicon
 ./build.sh --arch x86_64               # Intel
 ./build.sh --configuration Debug       # build/Debug/MetaZ.app
-./build.sh --universal --dmg           # also build/Release/MetaZ-1.1.0.dmg
+./build.sh --universal --dmg           # also build/Release/MetaZ-1.1.1.dmg
 ./build.sh --skip-bootstrap            # reuse already downloaded dependencies
 ./build.sh --help
 ```
@@ -71,7 +71,7 @@ an **Applications** shortcut, installation instructions, and the license:
   --sign 'Developer ID Application: Your Name (TEAMID)'
 ```
 
-Output: `build/Release/MetaZ-1.1.0.dmg` (or `build/Debug/` for a Debug build).
+Output: `build/Release/MetaZ-1.1.1.dmg` (or `build/Debug/` for a Debug build).
 Open the image, drag **MetaZ.app** to **Applications**, and eject the image.
 The image contains the same architectures as the app. Without `--sign`, the
 image and app are signed ad hoc for local use. With `--sign`, both use the
@@ -90,7 +90,7 @@ To notarize, first store your Apple credentials yourself with
 The script enables the hardened runtime, signs from the innermost code outward,
 and verifies the completed app. With `--dmg --notarize`, it signs and verifies
 the image, submits that outer image to Apple, then staples and validates tickets
-for the image and the original app. It also writes `build/Release/MetaZ-1.1.0.zip`
+for the image and the original app. It also writes `build/Release/MetaZ-1.1.1.zip`
 containing the stapled app. Omitting `--dmg` retains the ZIP notarization workflow.
 A signed build without `--notarize` has not been notarized. See
 [Apple's packaging guidance](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution).
@@ -123,7 +123,7 @@ See [Sparkle’s publishing instructions](https://sparkle-project.org/documentat
 
 ## Metadata providers and plugins
 
-| Plugin | Status in 1.1.0 |
+| Plugin | Status in 1.1.1 |
 | --- | --- |
 | TheTVDB 4 | TV search, episode metadata, aired/DVD numbering, artwork, and browser links through the v4 API. |
 | TheMovieDbNG | Movie and TV searches through TMDB’s supported v3 API; retained as the modern provider. |
@@ -188,14 +188,14 @@ includes TheTVDB's linked credit and TMDB's approved logo and non-endorsement no
 
 ## Fix forced subtitles
 
-1. Open the new **Subtitles** tab.
+1. Open the **Subtitles** tab.
 2. Select one video in MetaZ's file list. Its embedded subtitle tracks load
    automatically, including when you switch between videos. **Use Selected File**
    reloads the selection; **Open File…** still lets you inspect a file directly.
-3. Find the subtitle by its **Track Name**, language, and track number. Its current
-   forced setting appears in the first column. Check or clear **Forced** directly,
-   or select its row and use **Force entire selected subtitle track** below the table.
-4. Choose **Save Copy…** and a new filename.
+3. Find the subtitle by its **Track Name**, language, and track number. Select its row and choose
+   **No forced samples**, **Some samples are forced**, or **All samples are forced**
+   below the table. The **Forced** checkbox switches between all and none.
+4. Use **Write** to save the selected file, or **Save Copy…** to export a separate file.
 
 For a separate full-subtitle/forced-narrative pair (the Subler workflow):
 
@@ -205,8 +205,13 @@ For a separate full-subtitle/forced-narrative pair (the Subler workflow):
    extended language tag to its companion, marks every companion sample forced,
    clears all-samples-forced on the regular track, puts editable subtitle tracks
    in one nonzero alternate group separate from audio/video, and enables only
-   the selected regular subtitle track.
-4. Check that the status says **Pair valid**, then choose **Save Copy…**.
+   the selected regular subtitle track. Any audio track that already defaults to
+   this regular subtitle now points to its forced companion.
+4. If an audio track needs an explicit default, open **Audio defaults**, choose
+   the audio track, then select the **forced companion**. This is useful when
+   the spoken and subtitle language tags differ. Choose **None** to remove an
+   existing audio default and let the player select by language.
+5. When the status says **Pair valid**, use **Write** or **Save Copy…**.
 
 The selector reads existing `forc` references. Choose **None** to remove a link.
 It never guesses a companion from its name or language. **Language** accepts a
@@ -223,9 +228,9 @@ their enabled flags; it does not change other subtitle languages except that of
 the chosen companion. Unsupported tracks and unrelated references are preserved.
 
 The editor changes MP4 `tx3g` display flags and pairing metadata without re-encoding or moving media
-samples. The original is preserved, including unsaved metadata edits in the main
-editor; save those edits first if they should be included in the subtitle copy.
-The copy is a separate file and is not automatically added to the write queue.
+samples. **Write** and **Write All** include pending subtitle settings along with
+the file’s other metadata edits. **Save Copy…** applies only the subtitle
+settings to a new file and preserves the original.
 Existing destination files cannot be overwritten.
 When references or language tags enlarge or shrink the movie metadata, the saved
 copy replaces the old movie box with free space and appends the updated movie
@@ -242,17 +247,18 @@ Unsupported formats (including bitmap subtitles, closed captions, WebVTT, and
 TTML) remain visible. Selecting an unsupported track shows why its forced
 controls are disabled beneath the table.
 Only `tx3g` timed text is editable; unsupported tracks are preserved unchanged
-when saving a copy. Audio, video, and chapter tracks are excluded. If no editable
+when saving a copy. The subtitle table excludes audio, video, and chapter tracks. If no editable
 subtitles are present, **Save Copy…** is disabled.
 
-Selecting a different video discards unsaved subtitle settings, so save
-the copy first. Empty or multiple selections clear the table. Loading failures
+Pending subtitle changes stay with their entry in the file list when you switch
+videos or add them to the write queue. For a video opened separately using
+**Open File…**, use **Save Copy…** before switching videos. Empty or multiple selections clear the table. Loading failures
 appear in the tab instead of leaving the previous video's subtitles visible.
 
-The checkbox controls **all samples forced**. **Some Forced Flag** beneath the
-table shows the selected track's sample-description flag; clearing the checkbox preserves existing
-per-sample `frcd` markers. It does not remove individual forced captions, extract
-foreign-language dialogue, perform OCR, or convert bitmap subtitles. Fragmented
+**Some samples are forced** uses individual `frcd` markers already present in
+the subtitle samples. **All samples are forced** sets both required display
+flags on the track. **No forced samples** clears both flags. All three choices
+preserve the sample data. Fragmented
 MP4s and movie metadata larger than 64 MiB are rejected explicitly. Player behavior
 also depends on language selection and subtitle-track associations.
 

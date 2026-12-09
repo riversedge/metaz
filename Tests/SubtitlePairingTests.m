@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 #import "MZSubtitleFile.h"
+#import <AVFoundation/AVFoundation.h>
 static void check(BOOL ok, NSString *why) { if(!ok) { NSLog(@"FAIL: %@",why); exit(1); } }
 static NSData *word(uint32_t value) { value=CFSwapInt32HostToBig(value); return [NSData dataWithBytes:&value length:4]; }
 static NSData *join(NSArray *parts) { NSMutableData *data=[NSMutableData data]; for(NSData *part in parts) [data appendData:part]; return data; }
@@ -54,16 +55,20 @@ int main(int argc,const char **argv) { @autoreleasepool {
         NSData *original=movie(front.boolValue,extended.boolValue,version.boolValue,front.boolValue);
         [original writeToURL:source atomically:YES];
         MZSubtitleFile *file=load(source); MZSubtitleTrack *regular=[file trackWithID:5], *forced=[file trackWithID:4];
+        file.audioTracks[0].followsTrackID=regular.trackID;
         regular.forcedCompanionTrackID=4; invalid(file,@"companion must force all samples");
         NSError *error=nil; check([file matchCompanionSettingsForTrack:regular error:&error],error.description);
         check([file validatePairings:&error],error.description);
         check(regular.alternateGroup!=1 && regular.alternateGroup>0,@"subtitle group kept separate from audio");
         NSURL *paired=[NSURL fileURLWithPath:[dir stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];
+        check(file.audioTracks.count==1 && file.audioTracks[0].trackID==1,@"audio track listed separately");
+        check(file.audioTracks[0].followsTrackID==forced.trackID,@"Configure Pair redirects an existing regular-subtitle audio default");
         MZSubtitleFile *snapshot=[file snapshotWithEdits:&error]; check(snapshot!=nil,error.description);
         check([snapshot saveCopyToURL:paired error:&error],error.description);
         check([[NSData dataWithContentsOfURL:source] isEqual:original],@"original preserved after adding pair");
         MZSubtitleFile *reload=load(paired); check([reload validatePairings:&error],error.description);
         MZSubtitleTrack *r=[reload trackWithID:5], *f=[reload trackWithID:4];
+        check(reload.audioTracks[0].followsTrackID==4,@"audio default follows the forced subtitle");
         check(r.forcedCompanionTrackID==4 && !r.forced && f.forced && r.enabled && !f.enabled,@"regular/forced roles and link survive reload");
         check([r.language isEqual:f.language] && [r.extendedLanguage isEqual:f.extendedLanguage] && r.alternateGroup==f.alternateGroup,@"language/tag/group survive reload");
         NSData *saved=[NSData dataWithContentsOfURL:paired];
@@ -74,9 +79,11 @@ int main(int argc,const char **argv) { @autoreleasepool {
         for(NSData *preserved in @[box(@"zzzz",word(99)),box(@"stco",join(@[word(0),word(1),word(123456)])),box(@"co64",join(@[word(0),word(1),word(1),word(234567)]))])
             check([liveMovie rangeOfData:preserved options:0 range:NSMakeRange(0,liveMovie.length)].location!=NSNotFound,@"unknown references and stco/co64 unchanged");
         check([f.name isEqual:forced.name],@"track names preserved");
+        reload.audioTracks[0].followsTrackID=0;
         r.forcedCompanionTrackID=0;
         NSURL *removed=[NSURL fileURLWithPath:[dir stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];
         check([reload saveCopyToURL:removed error:&error],error.description);
+        check(load(removed).audioTracks[0].followsTrackID==0,@"audio default can be cleared");
         check([load(removed) trackWithID:5].forcedCompanionTrackID==0,@"companion can be removed");
         // Invalid pairings never produce an output file.
         regular.forcedCompanionTrackID=5; invalid(file,@"own forced companion");
@@ -127,9 +134,20 @@ int main(int argc,const char **argv) { @autoreleasepool {
         MZSubtitleTrack *regular=realFile.tracks[0], *forced=realFile.tracks[1];
         regular.forcedCompanionTrackID=forced.trackID;
         check([realFile matchCompanionSettingsForTrack:regular error:&error],error.description);
+        check(realFile.audioTracks.count==2,@"genuine media has two audio tracks");
+        MZSubtitleAudioTrack *audio=realFile.audioTracks[1];
+        audio.followsTrackID=forced.trackID;
         NSURL *out=[NSURL fileURLWithPath:[real.path stringByAppendingString:@".paired.mp4"]];
         check([realFile saveCopyToURL:out error:&error],error.description);
         check([load(out) validatePairings:&error],error.description);
+        AVURLAsset *asset=[AVURLAsset URLAssetWithURL:out options:nil];
+        AVAssetTrack *full=[asset trackWithTrackID:regular.trackID], *companion=[asset trackWithTrackID:forced.trackID];
+        check([companion hasMediaCharacteristic:AVMediaCharacteristicContainsOnlyForcedSubtitles],@"AVFoundation recognizes the forced-only track");
+        check(![full hasMediaCharacteristic:AVMediaCharacteristicContainsOnlyForcedSubtitles],@"AVFoundation recognizes the regular track");
+        check([full associatedTracksOfType:AVTrackAssociationTypeForcedSubtitlesOnly].firstObject.trackID==forced.trackID,@"AVFoundation resolves regular → forced");
+        AVAssetTrack *sound=[asset trackWithTrackID:audio.trackID];
+        check([sound associatedTracksOfType:AVTrackAssociationTypeSelectionFollower].firstObject.trackID==forced.trackID,@"AVFoundation resolves audio → forced");
+        check(![[asset trackWithTrackID:realFile.audioTracks[0].trackID] associatedTracksOfType:AVTrackAssociationTypeSelectionFollower].count,@"other audio remains unlinked");
     }
     [[NSFileManager defaultManager] removeItemAtPath:dir error:NULL];
     puts("Subtitle pairing tests passed (add/read/replace/remove links, languages, groups, enabled tracks, malformed pairings, media offsets).");

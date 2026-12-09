@@ -50,15 +50,38 @@ int main(int argc,const char **argv) { @autoreleasepool {
         NSUInteger changes=0; for(NSUInteger i=0;i<original.length;i++) changes+=((const uint8_t *)original.bytes)[i]!=((const uint8_t *)saved.bytes)[i];
         check(changes<=1,@"only the high flag byte changes");
         MZSubtitleFile *reload=[[[MZSubtitleFile alloc] initWithURL:out error:&error] autorelease]; check(((MZSubtitleTrack *)reload.tracks[0]).forced,@"forced flag survives reload");
-        check(((MZSubtitleTrack *)reload.tracks[0]).hasForcedSamples,@"all-forced always sets the required some-forced flag");
+        check([saved isEqual:fixture(flag.unsignedIntValue|0xC0000000,ext.boolValue,ver.boolValue)],@"all-forced writes both display flags");
         check(![file saveCopyToURL:source error:&error],@"cannot overwrite source");
         check(![file saveCopyToURL:out error:&error],@"cannot overwrite an existing destination");
         MZSubtitleTrack *loaded=reload.tracks[0]; loaded.forced=NO;
         NSURL *clear=[NSURL fileURLWithPath:[dir stringByAppendingPathComponent:[[NSUUID UUID] UUIDString]]];
         check([reload saveCopyToURL:clear error:&error],error.description);
         MZSubtitleFile *cleared=[[[MZSubtitleFile alloc] initWithURL:clear error:&error] autorelease];
-        check(!((MZSubtitleTrack *)cleared.tracks[0]).forced,@"clear all-forced on reload");
+        check(((MZSubtitleTrack *)cleared.tracks[0]).forcedMode==MZSubtitleForcedNone,@"No forced samples clears both flags");
+        check([[NSData dataWithContentsOfURL:clear] isEqual:fixture(flag.unsignedIntValue&~0xC0000000u,ext.boolValue,ver.boolValue)],@"unrelated display flags survive");
+        ((MZSubtitleTrack *)cleared.tracks[0]).forcedMode=MZSubtitleForcedSome;
+        NSURL *some=[NSURL fileURLWithPath:[dir stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];
+        check([[cleared snapshotWithEdits:&error] saveCopyToURL:some error:&error],error.description);
+        check([[NSData dataWithContentsOfURL:some] isEqual:fixture((flag.unsignedIntValue&~0xC0000000u)|0x40000000,ext.boolValue,ver.boolValue)],@"Some writes only the some-forced bit");
     }
+    // Descriptions in one track can differ. An explicit mode applies to all entries.
+    NSMutableData *descriptions=[box(@"moov",trackFixture(7,@"sbtl",@[@"tx3g",@"tx3g"],0,NO,0)) mutableCopy];
+    NSRange last=[descriptions rangeOfData:[@"tx3g" dataUsingEncoding:NSASCIIStringEncoding] options:NSDataSearchBackwards range:NSMakeRange(0,descriptions.length)];
+    [descriptions replaceBytesInRange:NSMakeRange(last.location+12,4) withBytes:word(0x60000000).bytes];
+    [descriptions writeToURL:source atomically:YES];
+    NSError *descriptionError=nil;
+    MZSubtitleFile *varied=[[[MZSubtitleFile alloc] initWithURL:source error:&descriptionError] autorelease];
+    MZSubtitleTrack *multi=[varied trackWithID:7];
+    check(multi.forcedMode==MZSubtitleForcedMixed && multi.hasForcedSamples,@"mixed display flags recognized");
+    NSURL *preserved=[NSURL fileURLWithPath:[dir stringByAppendingPathComponent:@"preserved.mp4"]];
+    check([[varied snapshotWithEdits:&descriptionError] saveCopyToURL:preserved error:&descriptionError],descriptionError.description);
+    check([[NSData dataWithContentsOfURL:preserved] isEqual:descriptions],@"unedited mixed flags preserved");
+    multi.forcedMode=MZSubtitleForcedNone;
+    NSURL *uniform=[NSURL fileURLWithPath:[dir stringByAppendingPathComponent:@"uniform.mp4"]];
+    check([varied saveCopyToURL:uniform error:&descriptionError],descriptionError.description);
+    [descriptions replaceBytesInRange:NSMakeRange(last.location+12,4) withBytes:word(0x20000000).bytes];
+    check([[NSData dataWithContentsOfURL:uniform] isEqual:descriptions],@"explicit None clears forced flags across all descriptions");
+    [descriptions release];
     // Track labels from common muxers, QuickTime Unicode names, and legacy handlers.
     NSData *handlerLabel=[@"English SDH\0" dataUsingEncoding:NSUTF8StringEncoding];
     NSData *tnamLabel=join(@[word(0),[NSData dataWithBytes:(uint8_t[2]){0,0} length:2],[@"English – Forced\0" dataUsingEncoding:NSUTF16StringEncoding]]);

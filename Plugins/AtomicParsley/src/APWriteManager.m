@@ -8,6 +8,44 @@
 
 #import "APWriteManager.h"
 
+@implementation APSubtitleWriteTask {
+    NSURL *_sourceURL, *_metadataURL, *_outputURL;
+    NSDictionary *_settings;
+    BOOL _expectsOutput;
+}
+- (instancetype)initWithEdits:(MetaEdits *)edits metadataURL:(NSURL *)metadataURL expectsMetadataOutput:(BOOL)expectsOutput {
+    if((self=[super init])) {
+        _sourceURL=[[NSURL fileURLWithPath:edits.loadedFileName] retain];
+        _outputURL=[[NSURL fileURLWithPath:edits.savedTempFileName] retain];
+        _metadataURL=[metadataURL copy];
+        _settings=[edits.subtitleEdits copy];
+        _expectsOutput=expectsOutput;
+    }
+    return self;
+}
+- (void)main {
+    @autoreleasepool {
+        NSError *error=nil;
+        if(_settings[@"inputError"]) {
+            self.error=[NSError errorWithDomain:@"MetaZ.Subtitles" code:1 userInfo:@{NSLocalizedDescriptionKey:_settings[@"inputError"]}];
+            return;
+        }
+        if(![MZSubtitleFile sourceURL:_sourceURL matchesPendingEdits:_settings error:&error]) {
+            self.error=error;
+            return;
+        }
+        // AtomicParsley can legitimately produce no file when no tags changed.
+        BOOL hasMetadataOutput=[[NSFileManager defaultManager] fileExistsAtPath:_metadataURL.path];
+        NSURL *input=(_expectsOutput || hasMetadataOutput) ? _metadataURL : _sourceURL;
+        MZSubtitleFile *file=[[[MZSubtitleFile alloc] initWithURL:input error:&error] autorelease];
+        if(!file || ![file applyPendingEdits:_settings error:&error] || ![file saveCopyToURL:_outputURL error:&error])
+            self.error=error;
+    }
+}
+- (void)dealloc {
+    [_sourceURL release]; [_metadataURL release]; [_outputURL release]; [_settings release]; [super dealloc];
+}
+@end
 
 @implementation APChapterWriteTask
 
@@ -77,6 +115,7 @@
 
 - (void)operationsFinished
 {
+    if(_intermediateMetadataURL) [[NSFileManager defaultManager] removeItemAtURL:_intermediateMetadataURL error:NULL];
     if(self.error || self.cancelled)
     {
         if([delegate respondsToSelector:@selector(dataProvider:controller:writeCanceledForEdits:error:)])
@@ -89,6 +128,15 @@
     }
 
     [provider removeWriteManager:self];
+}
+
+- (void)dealloc
+{
+    [_intermediateMetadataURL release];
+    [edits release];
+    [provider release];
+    [delegate release];
+    [super dealloc];
 }
 
 - (void)notifyPercent:(int)percent

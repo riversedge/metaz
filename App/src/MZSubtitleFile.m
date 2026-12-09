@@ -125,9 +125,69 @@ static NSString *MZTrackName(NSData *data, NSDictionary *track, NSDictionary *hd
     return nil;
 }
 
+// forc belongs to the regular subtitle; folw belongs to the audio track.
+static NSArray *MZReferenceIDs(NSData *data, NSDictionary *track, NSString *type) {
+    NSMutableArray *ids=[NSMutableArray array];
+    for(NSDictionary *child in MZBoxes(data,MZPayload(track))) {
+        if(![child[@"type"] isEqual:@"tref"]) continue;
+        for(NSDictionary *ref in MZBoxes(data,MZPayload(child))) {
+            if(![ref[@"type"] isEqual:type]) continue;
+            NSRange range=MZPayload(ref);
+            if(range.length%4) @throw [NSException exceptionWithName:@"MP4" reason:@"Invalid track reference length." userInfo:nil];
+            for(NSUInteger pos=range.location;pos<NSMaxRange(range);pos+=4) [ids addObject:@(MZRead32(data,pos))];
+        }
+    }
+    return ids;
+}
+
+static NSData *MZUpdatedReferences(NSData *data, NSDictionary *track, NSString *type, uint32_t target) {
+    NSMutableData *references=[NSMutableData data];
+    for(NSDictionary *child in MZBoxes(data,MZPayload(track))) {
+        if(![child[@"type"] isEqual:@"tref"]) continue;
+        for(NSDictionary *ref in MZBoxes(data,MZPayload(child))) {
+            if(![ref[@"type"] isEqual:type]) [references appendData:MZBoxData(data,ref)];
+        }
+    }
+    if(target) {
+        NSMutableData *identifier=[NSMutableData dataWithLength:4];
+        MZWrite32(identifier,0,target);
+        [references appendData:MZAtom(type,identifier)];
+    }
+    return references.length ? MZAtom(@"tref",references) : [NSData data];
+}
+
+@implementation MZSubtitleAudioTrack
+- (void)dealloc { [_name release]; [_language release]; [super dealloc]; }
+@end
+
+@interface MZSubtitleTrack ()
+- (id)initWithForcedMode:(MZSubtitleForcedMode)mode hasForcedSamples:(BOOL)some;
+@property(nonatomic, readonly) BOOL forcedModeEdited;
+@end
+
+static uint32_t MZForcedDisplayFlags(MZSubtitleForcedMode mode) {
+    if(mode==MZSubtitleForcedAll) return 0xC0000000;
+    if(mode==MZSubtitleForcedSome) return 0x40000000;
+    return 0;
+}
+
 @implementation MZSubtitleTrack
-@synthesize trackID, language, name, format, unsupportedReason, forced, hasForcedSamples, flagOffsets;
+@synthesize trackID, language, name, format, unsupportedReason, flagOffsets;
 @synthesize forcedCompanionTrackID, companionReferenceCount, alternateGroup, enabled, extendedLanguage;
+- (id)initWithForcedMode:(MZSubtitleForcedMode)mode hasForcedSamples:(BOOL)some {
+    if((self=[super init])) {
+        _forcedMode=mode;
+        _hasForcedSamples=some;
+    }
+    return self;
+}
+- (void)setForcedMode:(MZSubtitleForcedMode)mode {
+    if(mode==MZSubtitleForcedMixed) return;
+    _forcedMode=mode;
+    _forcedModeEdited=YES;
+}
+- (BOOL)forced { return _forcedMode==MZSubtitleForcedAll; }
+- (void)setForced:(BOOL)value { self.forcedMode=value ? MZSubtitleForcedAll : MZSubtitleForcedNone; }
 - (void)setForcedCompanionTrackID:(uint32_t)value {
     forcedCompanionTrackID=value; companionReferenceCount=value ? 1 : 0;
 }
@@ -158,6 +218,12 @@ static NSString *MZTrackName(NSData *data, NSDictionary *track, NSDictionary *hd
     return language.length==3 && [language rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyz"] invertedSet]].location==NSNotFound;
 }
 - (BOOL)validatePairings:(NSError **)error {
+    for(MZSubtitleAudioTrack *audio in _audioTracks) {
+        NSArray *original=_trackInfo[@(audio.trackID)][@"references"];
+        if(audio.followsTrackID!=[original.firstObject unsignedIntValue] && audio.followsTrackID &&
+           ![self trackWithID:audio.followsTrackID].editable)
+            return [self fail:@"Choose an editable subtitle as the audio track’s default." error:error];
+    }
     for(MZSubtitleTrack *track in _tracks) {
         if(!track.editable) continue;
         NSDictionary *original=_trackInfo[@(track.trackID)];
@@ -224,7 +290,11 @@ static NSString *MZTrackName(NSData *data, NSDictionary *track, NSDictionary *hd
         other.alternateGroup=group; other.enabled=other==track;
     }
     companion.language=track.language; companion.extendedLanguage=track.extendedLanguage;
-    companion.forced=YES; track.forced=NO;
+    companion.forced=YES;
+    if(track.forced) track.forced=NO;
+    // Audio defaults for a pair point directly to its forced-only member.
+    for(MZSubtitleAudioTrack *audio in _audioTracks)
+        if(audio.followsTrackID && audio.followsTrackID==track.trackID) audio.followsTrackID=companion.trackID;
     return YES;
 }
 - (NSUInteger)editableTrackCount {
@@ -270,6 +340,7 @@ static NSString *MZTrackName(NSData *data, NSDictionary *track, NSDictionary *hd
         NSDictionary *root = [MZBoxes(_movie, NSMakeRange(0,_movie.length)) firstObject];
         if(MZChild(_movie,root,@"mvex")) @throw [NSException exceptionWithName:@"MP4" reason:@"Fragmented MP4 files are not supported by the subtitle editor." userInfo:nil];
         NSMutableArray *tracks = [NSMutableArray array];
+        NSMutableArray *audioTracks=[NSMutableArray array];
         NSMutableDictionary *trackInfo=[NSMutableDictionary dictionary];
         NSMutableArray *headers=[NSMutableArray array];
         // QuickTime chapters are text tracks too, but are not subtitles.
@@ -325,15 +396,21 @@ static NSString *MZTrackName(NSData *data, NSDictionary *track, NSDictionary *hd
                 [formats addObject:type];
                 subtitle |= [@[@"tx3g",@"text",@"wvtt",@"stpp",@"c608",@"c708",@"subp"] containsObject:type];
             }
-            if(!subtitle) continue;
-            NSMutableArray *offsets=[NSMutableArray array]; BOOL all=YES, some=NO;
+            BOOL audio=[handler isEqual:@"soun"];
+            if(!subtitle && !audio) continue;
+            NSMutableArray *offsets=[NSMutableArray array];
+            MZSubtitleForcedMode mode=MZSubtitleForcedNone;
+            BOOL some=NO;
             for(NSDictionary *sample in descriptions) {
                 if(![sample[@"type"] isEqual:@"tx3g"]) continue;
                 NSRange payload=MZPayload(sample);
                 if(payload.length < 30) @throw [NSException exceptionWithName:@"MP4" reason:@"Truncated timed-text description." userInfo:nil];
                 NSUInteger offset=payload.location+8;
                 uint32_t flags=MZRead32(_movie,offset);
-                all &= (flags & 0x80000000) != 0; some |= (flags & 0x40000000) != 0;
+                some |= (flags & 0x40000000)!=0;
+                MZSubtitleForcedMode sampleMode=(flags & 0x80000000) ? MZSubtitleForcedAll :
+                    ((flags & 0x40000000) ? MZSubtitleForcedSome : MZSubtitleForcedNone);
+                mode=offsets.count && mode!=sampleMode ? MZSubtitleForcedMixed : sampleMode;
                 [offsets addObject:@(offset)];
             }
             NSDictionary *tkhd=MZChild(_movie,track,@"tkhd"), *mdhd=MZChild(_movie,mdia,@"mdhd");
@@ -347,9 +424,21 @@ static NSString *MZTrackName(NSData *data, NSDictionary *track, NSDictionary *hd
             if(tk.length < idOffset+4 || md.length < langOffset+2) continue;
             uint16_t lang; [_movie getBytes:&lang range:NSMakeRange(md.location+langOffset,2)]; lang=CFSwapInt16BigToHost(lang);
             char letters[4]={((lang>>10)&31)+0x60,((lang>>5)&31)+0x60,(lang&31)+0x60,0};
-            MZSubtitleTrack *item=[[[MZSubtitleTrack alloc] init] autorelease];
-            item.trackID=MZRead32(_movie,tk.location+idOffset); item.language=[NSString stringWithUTF8String:letters];
-            if([chapterIDs containsObject:@(item.trackID)]) continue;
+            uint32_t identifier=MZRead32(_movie,tk.location+idOffset);
+            if([chapterIDs containsObject:@(identifier)]) continue;
+            if(audio) {
+                MZSubtitleAudioTrack *sound=[[[MZSubtitleAudioTrack alloc] init] autorelease];
+                sound.trackID=identifier;
+                sound.name=MZTrackName(_movie,track,hdlr);
+                sound.language=[NSString stringWithUTF8String:letters];
+                NSArray *ids=MZReferenceIDs(_movie,track,@"folw");
+                sound.followsTrackID=[ids.firstObject unsignedIntValue];
+                trackInfo[@(identifier)]=@{@"box":track,@"references":ids};
+                [audioTracks addObject:sound];
+                continue;
+            }
+            MZSubtitleTrack *item=[[[MZSubtitleTrack alloc] initWithForcedMode:mode hasForcedSamples:some] autorelease];
+            item.trackID=identifier; item.language=[NSString stringWithUTF8String:letters];
             item.name=MZTrackName(_movie,track,hdlr);
             item.format=formats.count ? [[formats array] componentsJoinedByString:@", "] : @"Unknown";
             if(!descriptions.count) item.unsupportedReason=@"Missing subtitle format information.";
@@ -361,7 +450,7 @@ static NSString *MZTrackName(NSData *data, NSDictionary *track, NSDictionary *hd
                     item.unsupportedReason=@"Closed-caption forced flags are not supported.";
                 else item.unsupportedReason=@"Forced flags can only be edited for tx3g timed text.";
             }
-            item.flagOffsets=offsets; item.forced=offsets.count>0 && all; item.hasForcedSamples=some;
+            item.flagOffsets=offsets;
             NSDictionary *header=nil;
             for(NSDictionary *candidate in headers) if([candidate[@"id"] unsignedIntValue]==item.trackID) { header=candidate; break; }
             item.alternateGroup=[header[@"group"] shortValue]; item.enabled=[header[@"enabled"] boolValue];
@@ -370,23 +459,14 @@ static NSString *MZTrackName(NSData *data, NSDictionary *track, NSDictionary *hd
                 NSRange tag=MZPayload(elng); tag.location+=4; tag.length-=4;
                 item.extendedLanguage=MZSubtitleName(_movie,tag);
             }
-            NSMutableArray *forcedIDs=[NSMutableArray array];
-            for(NSDictionary *child in MZBoxes(_movie,MZPayload(track))) {
-                if(![child[@"type"] isEqual:@"tref"]) continue;
-                for(NSDictionary *reference in MZBoxes(_movie,MZPayload(child))) {
-                    if(![reference[@"type"] isEqual:@"forc"]) continue;
-                    NSRange ids=MZPayload(reference);
-                    if(ids.length%4) @throw [NSException exceptionWithName:@"MP4" reason:@"Invalid forced-track references." userInfo:nil];
-                    for(NSUInteger pos=ids.location;pos<NSMaxRange(ids);pos+=4) [forcedIDs addObject:@(MZRead32(_movie,pos))];
-                }
-            }
+            NSArray *forcedIDs=MZReferenceIDs(_movie,track,@"forc");
             item.forcedCompanionTrackID=[forcedIDs.firstObject unsignedIntValue]; item.companionReferenceCount=forcedIDs.count;
             trackInfo[@(item.trackID)]=@{@"box":track,@"header":header,@"tkhd":tkhd,
                 @"languageOffset":@(md.location+langOffset),@"language":item.language,
                 @"extendedLanguage":item.extendedLanguage ?: @"",@"references":forcedIDs};
             [tracks addObject:item];
         }
-        _tracks=[tracks copy]; _trackInfo=[trackInfo copy]; _headers=[headers copy];
+        _tracks=[tracks copy]; _audioTracks=[audioTracks copy]; _trackInfo=[trackInfo copy]; _headers=[headers copy];
     } @catch(NSException *exception) {
         if(error) *error=MZSubtitleError(exception.reason);
         [self release]; return nil;
@@ -399,11 +479,12 @@ static NSString *MZTrackName(NSData *data, NSDictionary *track, NSDictionary *hd
     for(MZSubtitleTrack *track in _tracks) {
         if(!track.editable) continue;
         NSDictionary *info=_trackInfo[@(track.trackID)], *header=info[@"header"];
-        BOOL originallyForced=YES;
-        for(NSNumber *offset in track.flagOffsets) originallyForced &= (MZRead32(_movie,offset.unsignedIntegerValue)&0x80000000)!=0;
-        if(track.forced || track.forced!=originallyForced) for(NSNumber *offset in track.flagOffsets) {
-            uint32_t flags=MZRead32(_movie,offset.unsignedIntegerValue);
-            MZWrite32(data,offset.unsignedIntegerValue,track.forced ? flags|0xC0000000 : flags&~0x80000000);
+        if(track.forcedModeEdited) {
+            uint32_t forcedFlags=MZForcedDisplayFlags(track.forcedMode);
+            for(NSNumber *offset in track.flagOffsets) {
+                uint32_t flags=MZRead32(_movie,offset.unsignedIntegerValue);
+                MZWrite32(data,offset.unsignedIntegerValue,(flags & ~0xC0000000u) | forcedFlags);
+            }
         }
         if(![track.language isEqual:info[@"language"]]) {
             uint16_t language=0;
@@ -420,57 +501,110 @@ static NSString *MZTrackName(NSData *data, NSDictionary *track, NSDictionary *hd
             MZWrite32(data,offset,track.enabled ? flags|1 : flags&~1);
         }
     }
-    BOOL structuralChange=NO;
+    NSMutableDictionary *referenceEdits=[NSMutableDictionary dictionary], *tagEdits=[NSMutableDictionary dictionary];
     for(MZSubtitleTrack *track in _tracks) if(track.editable) {
-        NSDictionary *info=_trackInfo[@(track.trackID)]; NSArray *ids=info[@"references"];
-        if(track.forcedCompanionTrackID!=[ids.firstObject unsignedIntValue] || track.companionReferenceCount!=ids.count ||
-           ![(track.extendedLanguage ?: @"") isEqual:info[@"extendedLanguage"]]) structuralChange=YES;
+        NSDictionary *info=_trackInfo[@(track.trackID)], *box=info[@"box"];
+        NSArray *ids=info[@"references"];
+        if(track.forcedCompanionTrackID!=[ids.firstObject unsignedIntValue] || track.companionReferenceCount!=ids.count)
+            referenceEdits[box[@"start"]]=MZUpdatedReferences(data,box,@"forc",track.forcedCompanionTrackID);
+        NSString *tag=track.extendedLanguage ?: @"";
+        if(![tag isEqual:info[@"extendedLanguage"]]) tagEdits[box[@"start"]]=tag;
     }
-    if(!structuralChange) return data;
+    for(MZSubtitleAudioTrack *audio in _audioTracks) {
+        NSDictionary *info=_trackInfo[@(audio.trackID)], *box=info[@"box"];
+        if(audio.followsTrackID!=[[info[@"references"] firstObject] unsignedIntValue])
+            referenceEdits[box[@"start"]]=MZUpdatedReferences(data,box,@"folw",audio.followsTrackID);
+    }
+    if(!referenceEdits.count && !tagEdits.count) return data;
     NSDictionary *root=[MZBoxes(data,NSMakeRange(0,data.length)) firstObject];
     NSMutableArray *rootParts=[NSMutableArray array];
     for(NSDictionary *box in MZBoxes(data,MZPayload(root))) {
-        MZSubtitleTrack *track=nil;
-        if([box[@"type"] isEqual:@"trak"]) for(MZSubtitleTrack *candidate in _tracks)
-            if([_trackInfo[@(candidate.trackID)][@"box"][@"start"] isEqual:box[@"start"]]) { track=candidate; break; }
-        if(!track.editable) { [rootParts addObject:MZBoxData(data,box)]; continue; }
-        NSDictionary *info=_trackInfo[@(track.trackID)]; NSArray *ids=info[@"references"];
-        BOOL refsChanged=track.forcedCompanionTrackID!=[ids.firstObject unsignedIntValue] || track.companionReferenceCount!=ids.count;
-        BOOL tagChanged=![(track.extendedLanguage ?: @"") isEqual:info[@"extendedLanguage"]];
+        NSData *references=referenceEdits[box[@"start"]];
+        NSString *extendedLanguage=tagEdits[box[@"start"]];
+        if(!references && !extendedLanguage) { [rootParts addObject:MZBoxData(data,box)]; continue; }
         NSMutableArray *trackParts=[NSMutableArray array];
-        NSMutableData *references=[NSMutableData data];
-        if(refsChanged) {
-            for(NSDictionary *child in MZBoxes(data,MZPayload(box))) if([child[@"type"] isEqual:@"tref"])
-                for(NSDictionary *ref in MZBoxes(data,MZPayload(child))) if(![ref[@"type"] isEqual:@"forc"])
-                    [references appendData:MZBoxData(data,ref)];
-            if(track.forcedCompanionTrackID) {
-                NSMutableData *identifier=[NSMutableData dataWithLength:4]; MZWrite32(identifier,0,track.forcedCompanionTrackID);
-                [references appendData:MZAtom(@"forc",identifier)];
-            }
-        }
         BOOL wroteReferences=NO;
         for(NSDictionary *child in MZBoxes(data,MZPayload(box))) {
-            if(refsChanged && [child[@"type"] isEqual:@"tref"]) {
-                if(!wroteReferences && references.length) [trackParts addObject:MZAtom(@"tref",references)];
+            if(references && [child[@"type"] isEqual:@"tref"]) {
+                if(!wroteReferences && references.length) [trackParts addObject:references];
                 wroteReferences=YES;
-            } else if(tagChanged && [child[@"type"] isEqual:@"mdia"]) {
+            } else if(extendedLanguage && [child[@"type"] isEqual:@"mdia"]) {
                 NSMutableArray *mediaParts=[NSMutableArray array];
                 for(NSDictionary *mediaChild in MZBoxes(data,MZPayload(child)))
                     if(![mediaChild[@"type"] isEqual:@"elng"]) [mediaParts addObject:MZBoxData(data,mediaChild)];
-                if(track.extendedLanguage.length) {
+                if(extendedLanguage.length) {
                     NSMutableData *tag=[NSMutableData dataWithLength:4];
-                    [tag appendData:[track.extendedLanguage dataUsingEncoding:NSUTF8StringEncoding]];
+                    [tag appendData:[extendedLanguage dataUsingEncoding:NSUTF8StringEncoding]];
                     uint8_t zero=0; [tag appendBytes:&zero length:1]; [mediaParts addObject:MZAtom(@"elng",tag)];
                 }
                 [trackParts addObject:MZRebox(data,child,mediaParts)];
             } else [trackParts addObject:MZBoxData(data,child)];
         }
-        if(refsChanged && !wroteReferences && references.length) [trackParts addObject:MZAtom(@"tref",references)];
+        if(!wroteReferences && references.length) [trackParts addObject:references];
         [rootParts addObject:MZRebox(data,box,trackParts)];
     }
     NSData *result=MZRebox(data,root,rootParts);
     if(result.length>64*1024*1024) @throw [NSException exceptionWithName:@"MP4" reason:@"Updated movie metadata exceeds the 64 MiB limit." userInfo:nil];
     return result;
+}
+
+- (NSDictionary *)pendingEdits {
+    NSMutableDictionary *subtitles=[NSMutableDictionary dictionary], *audio=[NSMutableDictionary dictionary];
+    for(MZSubtitleTrack *track in _tracks) {
+        if(!track.editable) continue;
+        NSDictionary *info=_trackInfo[@(track.trackID)], *header=info[@"header"];
+        NSMutableDictionary *fields=[NSMutableDictionary dictionary];
+        if(track.forcedModeEdited) {
+            uint32_t bits=MZForcedDisplayFlags(track.forcedMode);
+            for(NSNumber *offset in track.flagOffsets)
+                if((MZRead32(_movie,offset.unsignedIntegerValue)&0xC0000000)!=bits) { fields[@"mode"]=@(track.forcedMode); break; }
+        }
+        NSArray *ids=info[@"references"];
+        if(track.forcedCompanionTrackID!=[ids.firstObject unsignedIntValue] || track.companionReferenceCount!=ids.count)
+            fields[@"companion"]=@(track.forcedCompanionTrackID);
+        if(![track.language isEqual:info[@"language"]]) fields[@"language"]=track.language;
+        NSString *tag=track.extendedLanguage ?: @"";
+        if(![tag isEqual:info[@"extendedLanguage"]]) fields[@"tag"]=tag;
+        if(track.enabled!=[header[@"enabled"] boolValue]) fields[@"enabled"]=@(track.enabled);
+        if(track.alternateGroup!=[header[@"group"] shortValue]) fields[@"group"]=@(track.alternateGroup);
+        if(fields.count) subtitles[@(track.trackID)]=fields;
+    }
+    for(MZSubtitleAudioTrack *track in _audioTracks) {
+        NSArray *ids=_trackInfo[@(track.trackID)][@"references"];
+        if(track.followsTrackID!=[ids.firstObject unsignedIntValue]) audio[@(track.trackID)]=@(track.followsTrackID);
+    }
+    if(!subtitles.count && !audio.count) return nil;
+    return @{@"subtitles":subtitles,@"audio":audio,@"size":_attributes[NSFileSize],@"date":_attributes[NSFileModificationDate]};
+}
+
++ (BOOL)sourceURL:(NSURL *)url matchesPendingEdits:(NSDictionary *)edits error:(NSError **)error {
+    NSDictionary *attrs=[[NSFileManager defaultManager] attributesOfItemAtPath:url.path error:error];
+    if(!attrs) return NO;
+    if([attrs[NSFileSize] isEqual:edits[@"size"]] && [attrs[NSFileModificationDate] isEqual:edits[@"date"]]) return YES;
+    if(error) *error=MZSubtitleError(@"The source file changed after the subtitle settings were edited. Reload the file and reapply the settings.");
+    return NO;
+}
+
+- (BOOL)applyPendingEdits:(NSDictionary *)edits error:(NSError **)error {
+    for(NSNumber *identifier in edits[@"subtitles"]) {
+        MZSubtitleTrack *track=[self trackWithID:identifier.unsignedIntValue];
+        if(!track.editable) return [self fail:@"An edited timed-text track is missing from the output." error:error];
+        NSDictionary *fields=edits[@"subtitles"][identifier];
+        if(fields[@"mode"]) track.forcedMode=[fields[@"mode"] integerValue];
+        if(fields[@"companion"]) track.forcedCompanionTrackID=[fields[@"companion"] unsignedIntValue];
+        if(fields[@"language"]) track.language=fields[@"language"];
+        if(fields[@"tag"]) track.extendedLanguage=fields[@"tag"];
+        if(fields[@"enabled"]) track.enabled=[fields[@"enabled"] boolValue];
+        if(fields[@"group"]) track.alternateGroup=[fields[@"group"] shortValue];
+    }
+    for(NSNumber *identifier in edits[@"audio"]) {
+        MZSubtitleAudioTrack *sound=nil;
+        for(MZSubtitleAudioTrack *candidate in _audioTracks)
+            if(candidate.trackID==identifier.unsignedIntValue) { sound=candidate; break; }
+        if(!sound) return [self fail:@"An edited audio track is missing from the output." error:error];
+        sound.followsTrackID=[edits[@"audio"][identifier] unsignedIntValue];
+    }
+    return YES;
 }
 
 - (MZSubtitleFile *)snapshotWithEdits:(NSError **)error {
@@ -483,10 +617,13 @@ static NSString *MZTrackName(NSData *data, NSDictionary *track, NSDictionary *hd
     }
     for(MZSubtitleTrack *before in _tracks) if(before.editable) {
         MZSubtitleTrack *after=[snapshot trackWithID:before.trackID];
-        after.forced=before.forced; after.forcedCompanionTrackID=before.forcedCompanionTrackID;
+        if(before.forcedModeEdited) after.forcedMode=before.forcedMode;
+        after.forcedCompanionTrackID=before.forcedCompanionTrackID;
         after.companionReferenceCount=before.companionReferenceCount; after.language=before.language;
         after.extendedLanguage=before.extendedLanguage; after.alternateGroup=before.alternateGroup; after.enabled=before.enabled;
     }
+    for(NSUInteger i=0;i<_audioTracks.count;i++)
+        snapshot.audioTracks[i].followsTrackID=self.audioTracks[i].followsTrackID;
     return snapshot;
 }
 
@@ -542,15 +679,22 @@ static NSString *MZTrackName(NSData *data, NSDictionary *track, NSDictionary *hd
         if(!verified || ![verified validatePairings:error]) return NO;
         for(MZSubtitleTrack *track in _tracks) if(track.editable) {
             MZSubtitleTrack *saved=[verified trackWithID:track.trackID];
-            if(!saved || saved.forced!=track.forced || saved.forcedCompanionTrackID!=track.forcedCompanionTrackID ||
+            if(!saved || saved.forcedMode!=track.forcedMode || saved.forcedCompanionTrackID!=track.forcedCompanionTrackID ||
                saved.alternateGroup!=track.alternateGroup || saved.enabled!=track.enabled ||
                ![saved.language isEqual:track.language] || ![(saved.extendedLanguage ?: @"") isEqual:(track.extendedLanguage ?: @"")])
                 return [self fail:@"The saved subtitle settings could not be verified. No output file was published." error:error];
+        }
+        if(verified.audioTracks.count!=self.audioTracks.count)
+            return [self fail:@"The saved audio track list could not be verified." error:error];
+        for(NSUInteger i=0;i<_audioTracks.count;i++) {
+            MZSubtitleAudioTrack *saved=verified.audioTracks[i], *expected=self.audioTracks[i];
+            if(saved.trackID!=expected.trackID || saved.followsTrackID!=expected.followsTrackID)
+                return [self fail:@"The saved audio track’s default subtitle could not be verified." error:error];
         }
         success=[manager moveItemAtURL:temp toURL:destination error:error];
     } @catch(NSException *exception) { if(error) *error=MZSubtitleError(exception.reason); }
       @finally { if(!success) [manager removeItemAtURL:temp error:NULL]; }
     return success;
 }
-- (void)dealloc { [_url release]; [_tracks release]; [_movie release]; [_attributes release]; [_trackInfo release]; [_headers release]; [_openEndedOffset release]; [super dealloc]; }
+- (void)dealloc { [_url release]; [_tracks release]; [_audioTracks release]; [_movie release]; [_attributes release]; [_trackInfo release]; [_headers release]; [_openEndedOffset release]; [super dealloc]; }
 @end

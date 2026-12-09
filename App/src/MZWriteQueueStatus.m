@@ -214,7 +214,19 @@ writeStartedForEdits:(MetaEdits *)edits
     NSError* error = nil;
 
     BOOL isDir = NO;
-    if([mgr fileExistsAtPath:[edits savedTempFileName] isDirectory:&isDir] && !isDir)
+    BOOL hasOutput=[mgr fileExistsAtPath:edits.savedTempFileName isDirectory:&isDir] && !isDir;
+    if(edits.subtitleEdits.count) {
+        if(!hasOutput) {
+            error=[NSError errorWithDomain:@"MetaZ.Subtitles" code:1 userInfo:@{NSLocalizedDescriptionKey:@"The writer did not produce the file containing the subtitle edits."}];
+        } else {
+            [MZSubtitleFile sourceURL:[NSURL fileURLWithPath:edits.loadedFileName] matchesPendingEdits:edits.subtitleEdits error:&error];
+        }
+        if(error) {
+            [self dataProvider:provider controller:controller writeCanceledForEdits:theEdits error:error];
+            return;
+        }
+    }
+    if(hasOutput)
     {
         BOOL putOriginalsInTrash = [[NSUserDefaults standardUserDefaults] boolForKey:@"putOriginalsInTrash"];
         BOOL needsRemoval = !putOriginalsInTrash;
@@ -282,7 +294,6 @@ writeStartedForEdits:(MetaEdits *)edits
                 [error localizedDescription]];
             self.status = msg;
             MZLoggerError(@"Failed to remove loaded file: %@", [error localizedDescription]);
-            error = nil;
         }
         else
         {
@@ -304,7 +315,6 @@ writeStartedForEdits:(MetaEdits *)edits
                         [error localizedDescription]];
                     self.status = msg;
                     MZLoggerError(@"Failed to move original file to backup: %@", [error localizedDescription]);
-                    error = nil;
                     shouldMove = NO;
                 }
             }
@@ -317,7 +327,6 @@ writeStartedForEdits:(MetaEdits *)edits
                     [error localizedDescription]];
                 self.status = msg;
                 MZLoggerError(@"Failed to move file to final location: %@", [error localizedDescription]);
-                error = nil;
             }
         }
     }
@@ -330,7 +339,6 @@ writeStartedForEdits:(MetaEdits *)edits
                 [error localizedDescription]];
             MZLoggerError(@"Failed to move file to final location: %@", [error localizedDescription]);
             self.status = msg;
-            error = nil;
         }
     }
     self.completed = error == nil;

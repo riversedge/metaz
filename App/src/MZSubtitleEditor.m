@@ -1,5 +1,5 @@
 #import "MZSubtitleEditor.h"
-#import "MZSubtitleFile.h"
+#import <MetaZKit/MZSubtitleFile.h>
 #import "FilesArrayController.h"
 #import <MetaZKit/MetaEdits.h>
 
@@ -8,10 +8,12 @@ static void *MZSubtitleSelectionContext=&MZSubtitleSelectionContext;
 @implementation MZSubtitleEditor {
     FilesArrayController *_files;
     MZSubtitleFile *_file;
+    MetaEdits *_edits; // File-list entry written by Write Selected / Write All.
     NSTableView *_table;
     NSTextField *_status;
     NSButton *_save;
-    NSButton *_forced;
+    NSPopUpButton *_forcedMode;
+    NSPopUpButton *_audioDefaults;
     NSTextField *_trackStatus;
     NSPopUpButton *_companion;
     NSButton *_configurePair;
@@ -58,8 +60,12 @@ static void *MZSubtitleSelectionContext=&MZSubtitleSelectionContext;
         [_table addTableColumn:col];
     }
     scroll.documentView=_table; [_view addSubview:scroll];
-    _forced=[[NSButton checkboxWithTitle:@"Force entire selected subtitle track" target:self action:@selector(toggleSelectedForced:)] retain];
-    _forced.enabled=NO; [_view addSubview:_forced];
+    _forcedMode=[[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    [_forcedMode addItemsWithTitles:@[@"No forced samples",@"Some samples are forced",@"All samples are forced",@"Mixed sample descriptions"]];
+    _forcedMode.menu.autoenablesItems=NO;
+    [_forcedMode itemAtIndex:MZSubtitleForcedMixed].enabled=NO;
+    _forcedMode.target=self; _forcedMode.action=@selector(forcedModeChanged:);
+    [_view addSubview:_forcedMode];
     NSTextField *companionLabel=[NSTextField labelWithString:@"Forced companion for the selected regular track:"];
     companionLabel.font=[NSFont systemFontOfSize:11]; [_view addSubview:companionLabel];
     _companion=[[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
@@ -75,12 +81,15 @@ static void *MZSubtitleSelectionContext=&MZSubtitleSelectionContext;
     NSStackView *tagRow=[NSStackView stackViewWithViews:@[[NSTextField labelWithString:@"Language tag:"],_extendedLanguage]];
     tagRow.orientation=NSUserInterfaceLayoutOrientationHorizontal; tagRow.spacing=6; [_view addSubview:tagRow];
     _configurePair=[[NSButton buttonWithTitle:@"Configure Pair" target:self action:@selector(configurePair:)] retain];
-    _configurePair.toolTip=@"Copy the regular track's language and tag to its companion, force all companion samples, put editable subtitles in one separate group, and enable only the selected regular track.";
+    _configurePair.toolTip=@"Match the companion’s language, configure the subtitle group and forced flags, and move any audio defaults for the regular track to its companion.";
     [_view addSubview:_configurePair];
+    _audioDefaults=[[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:YES];
+    _audioDefaults.toolTip=@"Choose the default subtitle for each audio track. For a subtitle pair, select its forced companion.";
+    [_view addSubview:_audioDefaults];
     _trackStatus=[[NSTextField wrappingLabelWithString:@"Select a subtitle track to inspect its forced flags."] retain];
     _trackStatus.maximumNumberOfLines=3;
     _trackStatus.font=[NSFont systemFontOfSize:11]; [_view addSubview:_trackStatus];
-    NSTextField *help=[NSTextField wrappingLabelWithString:@"Save Copy preserves the original without re-encoding. Save subtitle changes before selecting another video."];
+    NSTextField *help=[NSTextField wrappingLabelWithString:@"Write saves subtitle settings with the selected file’s metadata. Save Copy… exports a separate subtitle copy."];
     help.frame=NSMakeRect(16,8,_view.bounds.size.width-32,52); help.font=[NSFont systemFontOfSize:11]; help.autoresizingMask=NSViewWidthSizable; [_view addSubview:help];
     // Anchor to the tab edges so the editor fills both small and maximized windows.
     NSButton *selected=_view.subviews[0], *open=_view.subviews[1];
@@ -101,11 +110,11 @@ static void *MZSubtitleSelectionContext=&MZSubtitleSelectionContext;
         [scroll.topAnchor constraintEqualToAnchor:_status.bottomAnchor constant:12],
         [scroll.leadingAnchor constraintEqualToAnchor:_status.leadingAnchor],
         [scroll.trailingAnchor constraintEqualToAnchor:_status.trailingAnchor],
-        [scroll.bottomAnchor constraintEqualToAnchor:_forced.topAnchor constant:-12],
-        [_forced.leadingAnchor constraintEqualToAnchor:_status.leadingAnchor],
-        [_forced.trailingAnchor constraintLessThanOrEqualToAnchor:_status.trailingAnchor],
+        [scroll.bottomAnchor constraintEqualToAnchor:_forcedMode.topAnchor constant:-12],
+        [_forcedMode.leadingAnchor constraintEqualToAnchor:_status.leadingAnchor],
+        [_forcedMode.trailingAnchor constraintLessThanOrEqualToAnchor:_status.trailingAnchor],
         [companionLabel.leadingAnchor constraintEqualToAnchor:_status.leadingAnchor],
-        [companionLabel.topAnchor constraintEqualToAnchor:_forced.bottomAnchor constant:8],
+        [companionLabel.topAnchor constraintEqualToAnchor:_forcedMode.bottomAnchor constant:8],
         [_companion.leadingAnchor constraintEqualToAnchor:_status.leadingAnchor],
         [_companion.trailingAnchor constraintEqualToAnchor:_status.trailingAnchor],
         [_companion.topAnchor constraintEqualToAnchor:companionLabel.bottomAnchor constant:4],
@@ -118,6 +127,9 @@ static void *MZSubtitleSelectionContext=&MZSubtitleSelectionContext;
         [tagRow.trailingAnchor constraintEqualToAnchor:_status.trailingAnchor],
         [tagRow.topAnchor constraintEqualToAnchor:metadata.bottomAnchor constant:8],
         [_configurePair.leadingAnchor constraintEqualToAnchor:_status.leadingAnchor],
+        [_audioDefaults.leadingAnchor constraintEqualToAnchor:_configurePair.trailingAnchor constant:8],
+        [_audioDefaults.centerYAnchor constraintEqualToAnchor:_configurePair.centerYAnchor],
+        [_audioDefaults.trailingAnchor constraintLessThanOrEqualToAnchor:_status.trailingAnchor],
         [_configurePair.topAnchor constraintEqualToAnchor:tagRow.bottomAnchor constant:8],
         [_trackStatus.leadingAnchor constraintEqualToAnchor:_status.leadingAnchor],
         [_trackStatus.trailingAnchor constraintEqualToAnchor:_status.trailingAnchor],
@@ -133,7 +145,18 @@ static void *MZSubtitleSelectionContext=&MZSubtitleSelectionContext;
 }
 - (void)updateSaveButton { _save.enabled=!_saving && !_settingsError && _file.editableTrackCount>0 && [_file validatePairings:NULL]; }
 - (void)clearFile {
+    [_edits release]; _edits=nil;
     [_file release]; _file=nil; [_table reloadData]; [self updateSaveButton]; [self updateSelectedTrack];
+}
+- (void)recordEdits {
+    if(!_edits || !_file) return;
+    NSDictionary *pending=[_file pendingEdits];
+    if(_settingsError) {
+        NSMutableDictionary *invalid=[NSMutableDictionary dictionaryWithDictionary:pending ?: @{}];
+        invalid[@"inputError"]=_settingsError;
+        pending=invalid;
+    }
+    _edits.subtitleEdits=pending;
 }
 - (MZSubtitleTrack *)selectedTrack {
     NSInteger row=_table.selectedRow;
@@ -142,8 +165,9 @@ static void *MZSubtitleSelectionContext=&MZSubtitleSelectionContext;
 - (void)updateSelectedTrack {
     MZSubtitleTrack *track=[self selectedTrack];
     [_settingsError release]; _settingsError=nil;
-    _forced.enabled=track.editable;
-    _forced.state=track.editable && track.forced ? NSControlStateValueOn : NSControlStateValueOff;
+    _forcedMode.enabled=track.editable;
+    [_forcedMode selectItemAtIndex:track.forcedMode];
+    [self updateAudioDefaults];
     [_companion removeAllItems]; [_companion addItemWithTitle:@"None"]; _companion.lastItem.representedObject=@0;
     for(MZSubtitleTrack *candidate in _file.tracks) {
         if(candidate==track) continue;
@@ -164,6 +188,37 @@ static void *MZSubtitleSelectionContext=&MZSubtitleSelectionContext;
     _configurePair.enabled=track.editable && track.forcedCompanionTrackID>0;
     [self updateValidationStatus];
 }
+- (void)updateAudioDefaults {
+    [_audioDefaults removeAllItems];
+    [_audioDefaults addItemWithTitle:@"Audio defaults"];
+    _audioDefaults.enabled=_file.audioTracks.count>0 && _file.editableTrackCount>0;
+    for(MZSubtitleAudioTrack *audio in _file.audioTracks) {
+        NSString *title=[NSString stringWithFormat:@"Track %u — %@ (%@)",audio.trackID,audio.name ?: @"Audio",audio.language];
+        [_audioDefaults addItemWithTitle:title];
+        NSMenu *choices=[[[NSMenu alloc] initWithTitle:title] autorelease];
+        choices.autoenablesItems=NO;
+        _audioDefaults.lastItem.submenu=choices;
+        NSMenuItem *none=[choices addItemWithTitle:@"None" action:@selector(audioDefaultChanged:) keyEquivalent:@""];
+        none.target=self; none.representedObject=audio;
+        none.state=audio.followsTrackID ? NSControlStateValueOff : NSControlStateValueOn;
+        for(MZSubtitleTrack *subtitle in _file.tracks) {
+            NSString *name=[NSString stringWithFormat:@"Track %u — %@ (%@)",subtitle.trackID,subtitle.name ?: @"Subtitle",subtitle.language];
+            NSMenuItem *item=[choices addItemWithTitle:name action:@selector(audioDefaultChanged:) keyEquivalent:@""];
+            item.target=self; item.representedObject=audio; item.tag=subtitle.trackID;
+            item.enabled=subtitle.editable && !subtitle.forcedCompanionTrackID;
+            if(subtitle.forcedCompanionTrackID)
+                item.toolTip=[NSString stringWithFormat:@"Choose this pair’s forced companion, track %u.",subtitle.forcedCompanionTrackID];
+            item.state=audio.followsTrackID==subtitle.trackID ? NSControlStateValueOn : NSControlStateValueOff;
+        }
+    }
+}
+- (void)audioDefaultChanged:(NSMenuItem *)item {
+    MZSubtitleAudioTrack *audio=item.representedObject;
+    audio.followsTrackID=(uint32_t)item.tag;
+    [self recordEdits];
+    [self updateAudioDefaults];
+    [self updateValidationStatus];
+}
 - (void)updateValidationStatus {
     MZSubtitleTrack *track=[self selectedTrack]; NSError *error=nil;
     if(!track) _trackStatus.stringValue=@"Select a subtitle track to inspect its forced flags.";
@@ -171,12 +226,13 @@ static void *MZSubtitleSelectionContext=&MZSubtitleSelectionContext;
     else if(_settingsError) _trackStatus.stringValue=_settingsError;
     else if(![_file validatePairings:&error]) _trackStatus.stringValue=error.localizedDescription;
     else if(track.forcedCompanionTrackID) _trackStatus.stringValue=[NSString stringWithFormat:@"Pair valid: track %u → %u; language %@; group %d. The companion forces all samples.",track.trackID,track.forcedCompanionTrackID,track.language,track.alternateGroup];
-    else _trackStatus.stringValue=[NSString stringWithFormat:@"Some Forced Flag on disk: %@. Clearing forced leaves individual forced-caption markers unchanged.",track.hasForcedSamples ? @"Set" : @"Not set"];
+    else _trackStatus.stringValue=track.hasForcedSamples ? @"The source file has the some-samples-forced flag set." : @"The source file has the some-samples-forced flag cleared.";
     _trackStatus.toolTip=_trackStatus.stringValue; [self updateSaveButton];
 }
 - (void)companionChanged:(id)sender {
     MZSubtitleTrack *track=[self selectedTrack]; if(!track.editable) return;
     track.forcedCompanionTrackID=[_companion.selectedItem.representedObject unsignedIntValue];
+    [self recordEdits];
     [self updateSelectedTrack];
 }
 - (void)settingsChanged:(id)sender {
@@ -189,6 +245,7 @@ static void *MZSubtitleSelectionContext=&MZSubtitleSelectionContext;
         track.extendedLanguage=[_extendedLanguage.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
         track.enabled=_enabled.state==NSControlStateValueOn; [_table reloadData];
     }
+    [self recordEdits];
     [self updateValidationStatus];
 }
 - (void)controlTextDidEndEditing:(NSNotification *)notification { [self settingsChanged:notification.object]; }
@@ -198,12 +255,14 @@ static void *MZSubtitleSelectionContext=&MZSubtitleSelectionContext;
     if(![_file matchCompanionSettingsForTrack:[self selectedTrack] error:&error]) {
         _settingsError=[error.localizedDescription copy]; [self updateValidationStatus]; return;
     }
+    [self recordEdits];
     [_table reloadData]; [self updateSelectedTrack];
 }
-- (void)toggleSelectedForced:(NSButton *)sender {
+- (void)forcedModeChanged:(NSPopUpButton *)sender {
     MZSubtitleTrack *track=[self selectedTrack];
     if(!track.editable) return;
-    track.forced=sender.state==NSControlStateValueOn;
+    track.forcedMode=(MZSubtitleForcedMode)sender.indexOfSelectedItem;
+    [self recordEdits];
     [_table reloadData]; [self updateSelectedTrack];
 }
 - (void)tableViewSelectionDidChange:(NSNotification *)notification {
@@ -216,7 +275,7 @@ static void *MZSubtitleSelectionContext=&MZSubtitleSelectionContext;
             NSString *path=[selected.firstObject loadedFileName];
             if(path.length) {
                 NSURL *url=[NSURL fileURLWithPath:path];
-                if(![_file.url isEqual:url]) [self loadURL:url];
+                if(![_file.url isEqual:url] || _edits!=selected.firstObject) [self loadURL:url];
                 return;
             }
         }
@@ -227,6 +286,9 @@ static void *MZSubtitleSelectionContext=&MZSubtitleSelectionContext;
 - (void)loadURL:(NSURL *)url {
     NSUInteger generation=++_loadGeneration;
     [self clearFile];
+    NSArray *selected=[_files selectedObjects];
+    if(selected.count==1 && [[selected.firstObject loadedFileName] isEqual:url.path])
+        _edits=[selected.firstObject retain];
     _status.stringValue=[NSString stringWithFormat:@"%@ — Loading embedded subtitles…",url.lastPathComponent];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
       @autoreleasepool {
@@ -236,10 +298,24 @@ static void *MZSubtitleSelectionContext=&MZSubtitleSelectionContext;
         dispatch_async(dispatch_get_main_queue(), ^{
             // A slower earlier selection must never replace the current video.
             if(generation==_loadGeneration) {
+                NSError *restoreError=nil;
+                NSDictionary *pending=_edits.subtitleEdits;
+                if(file && pending) {
+                    if(pending[@"inputError"]) {
+                        // Invalid field text was discarded when the selection changed.
+                        NSMutableDictionary *validFields=[[pending mutableCopy] autorelease];
+                        [validFields removeObjectForKey:@"inputError"];
+                        _edits.subtitleEdits=validFields.count ? validFields : nil;
+                        pending=_edits.subtitleEdits;
+                    }
+                    if(pending && (![MZSubtitleFile sourceURL:url matchesPendingEdits:pending error:&restoreError] ||
+                       ![file applyPendingEdits:pending error:&restoreError])) _edits.subtitleEdits=nil;
+                }
                 [_file release]; _file=[file retain]; [_table reloadData]; [self updateSaveButton];
                 if(file.tracks.count) [_table selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
                 [self updateSelectedTrack];
-                if(file) _status.stringValue=[NSString stringWithFormat:@"%@ — %lu subtitle track(s): %lu editable, %lu unsupported.%@",url.lastPathComponent,
+                if(restoreError) _status.stringValue=restoreError.localizedDescription;
+                else if(file) _status.stringValue=[NSString stringWithFormat:@"%@ — %lu subtitle track(s): %lu editable, %lu unsupported.%@",url.lastPathComponent,
                     (unsigned long)file.tracks.count,(unsigned long)file.editableTrackCount,
                     (unsigned long)(file.tracks.count-file.editableTrackCount),file.tracks.count ? @"" : @" No embedded subtitles found."];
                 else _status.stringValue=[NSString stringWithFormat:@"%@ — %@",url.lastPathComponent,error.localizedDescription ?: @"Could not read subtitles."];
@@ -296,11 +372,14 @@ static void *MZSubtitleSelectionContext=&MZSubtitleSelectionContext;
     if([column.identifier isEqual:@"support"]) return track.editable ? @"Editable" : track.unsupportedReason;
     if([column.identifier isEqual:@"forced"]) return @(track.editable && track.forced);
     if(!track.editable) return @"Unavailable";
-    return track.hasForcedSamples ? @"Set" : @"Not set";
+    return nil;
 }
 - (void)tableView:(NSTableView *)tableView setObjectValue:(id)value forTableColumn:(NSTableColumn *)column row:(NSInteger)row {
     MZSubtitleTrack *track=_file.tracks[row];
-    if(track.editable && [column.identifier isEqual:@"forced"]) track.forced=[value boolValue];
+    if(track.editable && [column.identifier isEqual:@"forced"]) {
+        track.forced=[value boolValue];
+        [self recordEdits];
+    }
     [self updateSelectedTrack];
 }
 - (BOOL)tableView:(NSTableView *)tableView shouldEditTableColumn:(NSTableColumn *)column row:(NSInteger)row {
@@ -315,7 +394,7 @@ static void *MZSubtitleSelectionContext=&MZSubtitleSelectionContext;
 }
 - (void)dealloc {
     [_files removeObserver:self forKeyPath:@"selectedObjects" context:MZSubtitleSelectionContext];
-    [_files release]; [_file release]; [_table release]; [_status release]; [_save release]; [_forced release]; [_trackStatus release];
+    [_files release]; [_edits release]; [_file release]; [_table release]; [_status release]; [_save release]; [_forcedMode release]; [_audioDefaults release]; [_trackStatus release];
     [_companion release]; [_configurePair release]; [_language release]; [_group release]; [_extendedLanguage release]; [_enabled release]; [_settingsError release];
     [_view release]; [super dealloc];
 }

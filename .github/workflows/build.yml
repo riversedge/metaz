@@ -16,11 +16,11 @@ jobs:
       - name: Dependency advisory scan
         run: python3 Scripts/security-audit.py
       - name: Archive locally signed app
-        run: ditto -c -k --keepParent build/Release/MetaZ.app build/MetaZ-1.1.0-universal.zip
+        run: ditto -c -k --keepParent build/Release/MetaZ.app build/MetaZ-1.1.1-universal.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: MetaZ-1.1.0-universal
+          name: MetaZ-1.1.1-universal
           path: |
-            build/MetaZ-1.1.0-universal.zip
-            build/Release/MetaZ-1.1.0.dmg
+            build/MetaZ-1.1.1-universal.zip
+            build/Release/MetaZ-1.1.1.dmg
             build/security-audit.json

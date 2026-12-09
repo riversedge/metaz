@@ -1,13 +1,14 @@
 #import <Cocoa/Cocoa.h>
 #import "MZSubtitleEditor.h"
-#import "MZSubtitleFile.h"
+#import <MetaZKit/MZSubtitleFile.h>
 
 // Use a KVO-compatible file selection without loading unrelated app controllers.
 @interface SubtitleTestSelection : NSObject
 @property(nonatomic, copy) NSString *loadedFileName;
+@property(nonatomic, copy) NSDictionary *subtitleEdits;
 @end
 @implementation SubtitleTestSelection
-- (void)dealloc { [_loadedFileName release]; [super dealloc]; }
+- (void)dealloc { [_subtitleEdits release]; [_loadedFileName release]; [super dealloc]; }
 @end
 @interface SubtitleTestFiles : NSObject
 @property(nonatomic, copy) NSArray *selectedObjects;
@@ -25,6 +26,10 @@ static void waitFor(BOOL (^ready)(void)) {
         [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
     check(ready(),@"asynchronous subtitle loading completed");
 }
+static void chooseMode(NSPopUpButton *popup, MZSubtitleForcedMode mode) {
+    [popup selectItemAtIndex:mode];
+    [popup sendAction:popup.action to:popup.target];
+}
 static NSData *word(uint32_t v) { v=CFSwapInt32HostToBig(v); return [NSData dataWithBytes:&v length:4]; }
 static NSData *join(NSArray *parts) { NSMutableData *d=[NSMutableData data]; for(NSData *part in parts) [d appendData:part]; return d; }
 static NSData *box(NSString *name, NSData *payload) {
@@ -36,7 +41,8 @@ static NSData *trackFixture(NSString *format, uint32_t trackID, NSString *label,
     NSMutableData *md=[NSMutableData dataWithLength:22];
     uint16_t language=CFSwapInt16HostToBig((5<<10)|(14<<5)|7);
     [md replaceBytesInRange:NSMakeRange(20,2) withBytes:&language];
-    NSData *hdlr=box(@"hdlr",join(@[word(0),word(0),[@"subt" dataUsingEncoding:NSASCIIStringEncoding]]));
+    NSString *handler=[format isEqual:@"mp4a"] ? @"soun" : @"subt";
+    NSData *hdlr=box(@"hdlr",join(@[word(0),word(0),[handler dataUsingEncoding:NSASCIIStringEncoding]]));
     NSMutableData *payload=[NSMutableData dataWithLength:30];
     [payload replaceBytesInRange:NSMakeRange(8,4) withBytes:word(flags).bytes];
     NSData *entry=box(format,payload);
@@ -47,7 +53,7 @@ static NSData *trackFixture(NSString *format, uint32_t trackID, NSString *label,
 static NSData *fixture(NSString *format) {
     NSData *first=trackFixture(format,7,@"English (SDH)",0);
     if([format isEqual:@"tx3g"])
-        return box(@"moov",join(@[first,trackFixture(format,8,@"English (Forced)",0xC0000000)]));
+        return box(@"moov",join(@[first,trackFixture(format,8,@"English (Forced)",0xC0000000),trackFixture(@"mp4a",10,@"English audio",0)]));
     return box(@"moov",first);
 }
 int main(void) { @autoreleasepool {
@@ -72,18 +78,18 @@ int main(void) { @autoreleasepool {
     waitFor(^BOOL{ return table.numberOfRows==2 && save.enabled; });
     check([status.stringValue containsString:@"text.mp4"],@"initial selection loads automatically");
     MZSubtitleFile *model=[editor valueForKey:@"file"];
-    NSButton *forcedControl=[editor valueForKey:@"forced"];
+    NSPopUpButton *forcedControl=[editor valueForKey:@"forcedMode"];
     NSTextField *trackStatus=[editor valueForKey:@"trackStatus"];
     check(forcedControl.enabled && table.selectedRow==0,@"first subtitle automatically selected for editing");
     check([[editor tableView:table objectValueForTableColumn:[table tableColumnWithIdentifier:@"name"] row:0] isEqual:@"English (SDH)"],@"track name is displayed");
     [table selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
-    check(forcedControl.state==NSControlStateValueOn,@"existing forced flag displayed when selecting another subtitle");
-    [forcedControl performClick:nil];
+    check(forcedControl.indexOfSelectedItem==MZSubtitleForcedAll,@"existing forced flag displayed when selecting another subtitle");
+    chooseMode(forcedControl,MZSubtitleForcedNone);
     check(!((MZSubtitleTrack *)model.tracks[1]).forced && !((MZSubtitleTrack *)model.tracks[0]).forced,@"clearing forced affects only the selected track");
-    [forcedControl performClick:nil];
+    chooseMode(forcedControl,MZSubtitleForcedAll);
     check(((MZSubtitleTrack *)model.tracks[1]).forced,@"visible forced control sets the selected track");
     [table selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
-    [forcedControl performClick:nil];
+    chooseMode(forcedControl,MZSubtitleForcedAll);
     [tabs setFrameSize:NSMakeSize(390,500)]; [tabs layoutSubtreeIfNeeded];
     NSView *view=[editor valueForKey:@"view"];
     check(NSContainsRect(view.bounds,forcedControl.frame),@"forced control fits inside a narrow tab");
@@ -91,7 +97,7 @@ int main(void) { @autoreleasepool {
     check([table.tableColumns[0].identifier isEqual:@"forced"],@"forced checkbox is the first table column");
     files.selectedObjects=@[text];
     check(((MZSubtitleTrack *)model.tracks[0]).forced,@"same selection preserves unsaved subtitle changes");
-    [forcedControl performClick:nil]; // Regular track should not force every sample.
+    chooseMode(forcedControl,MZSubtitleForcedSome); // Regular track should not force every sample.
     NSPopUpButton *companion=[editor valueForKey:@"companion"];
     NSButton *configure=[editor valueForKey:@"configurePair"];
     for(NSMenuItem *item in companion.itemArray) if([item.representedObject unsignedIntValue]==8) [companion selectItem:item];
@@ -100,7 +106,13 @@ int main(void) { @autoreleasepool {
     [configure performClick:nil];
     check(save.enabled && [trackStatus.stringValue containsString:@"Pair valid"],@"Configure Pair fixes the pair and enables saving");
     MZSubtitleTrack *regular=model.tracks[0], *target=model.tracks[1];
-    check(regular.forcedCompanionTrackID==target.trackID && !regular.forced && target.forced && regular.enabled && !target.enabled,@"pair role controls configured");
+    check(regular.forcedCompanionTrackID==target.trackID && !regular.forced && target.forced && regular.forcedMode==MZSubtitleForcedSome && regular.enabled && !target.enabled,@"pair role controls configured");
+    NSPopUpButton *defaults=[editor valueForKey:@"audioDefaults"];
+    NSMenu *choices=defaults.lastItem.submenu;
+    NSMenuItem *audioTarget=[choices itemWithTag:target.trackID];
+    check(defaults.enabled && audioTarget.enabled,@"audio default is selectable");
+    [choices performActionForItemAtIndex:[choices indexOfItem:audioTarget]];
+    check(model.audioTracks[0].followsTrackID==target.trackID && [defaults.lastItem.submenu itemWithTag:target.trackID].state==NSControlStateValueOn,@"audio menu assigns and displays the default");
     NSTextField *language=[editor valueForKey:@"language"], *group=[editor valueForKey:@"group"], *tag=[editor valueForKey:@"extendedLanguage"];
     language.stringValue=@"fra";
     [editor controlTextDidEndEditing:[NSNotification notificationWithName:NSControlTextDidEndEditingNotification object:language]];
@@ -124,6 +136,10 @@ int main(void) { @autoreleasepool {
     files.selectedObjects=@[pairedSelection];
     waitFor(^BOOL{ return save.enabled && [status.stringValue containsString:@"paired.mp4"]; });
     check([companion.selectedItem.representedObject unsignedIntValue]==8 && [trackStatus.stringValue containsString:@"Pair valid"],@"existing companion selected automatically after reload");
+    choices=defaults.lastItem.submenu;
+    check([choices itemWithTag:8].state==NSControlStateValueOn,@"existing audio default selected after reload");
+    [choices performActionForItemAtIndex:0];
+    check(((MZSubtitleFile *)[editor valueForKey:@"file"]).audioTracks[0].followsTrackID==0,@"None removes audio default");
     [companion selectItemAtIndex:0]; [editor performSelector:@selector(companionChanged:) withObject:companion];
     check(((MZSubtitleTrack *)((MZSubtitleFile *)[editor valueForKey:@"file"]).tracks[0]).forcedCompanionTrackID==0,@"None removes companion association");
     files.selectedObjects=@[unsupported];
